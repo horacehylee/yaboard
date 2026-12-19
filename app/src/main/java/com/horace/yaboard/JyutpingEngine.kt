@@ -47,8 +47,9 @@ class JyutpingEngine(context: Context) {
         for ((word, hit) in hits) {
             (if (hit.exact) exacts else partials).add(Candidate(word, hit.score))
         }
-        exacts.sortByDescending { it.score }
-        partials.sortByDescending { it.score }
+        val order = compareByDescending<Candidate> { it.score }.thenBy { it.word.length }
+        exacts.sortWith(order)
+        partials.sortWith(order)
         return (exacts + partials).take(limit)
     }
 

@@ -85,7 +85,7 @@ for ($i = (BodyIdx $phrase) + 1; $i -lt $phrase.Count; $i++) {
 $extra = Join-Path $PSScriptRoot 'cantonese-extra.txt'
 foreach ($word in [IO.File]::ReadAllLines($extra)) {
     $word = $word.Trim()
-    if ($word.Length -lt 2) { continue }
+    if ($word.Length -lt 1) { continue }
     $key = ''
     $ok = $true
     foreach ($ch in $word.ToCharArray()) {
