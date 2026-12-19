@@ -165,14 +165,9 @@ class ImeService : InputMethodService(), KeyboardListener {
         }
     }
 
-    override fun onBottom(action: BottomAction) {
-        when (action) {
-            BottomAction.HIDE -> requestHideSelf(0)
-            BottomAction.SWITCH_IME -> {
-                val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-                imm.showInputMethodPicker()
-            }
-        }
+    override fun onSwitchIme() {
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+        imm.showInputMethodPicker()
     }
 
     private fun refreshCandidates() {

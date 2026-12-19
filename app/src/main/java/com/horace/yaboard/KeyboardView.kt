@@ -20,7 +20,7 @@ interface KeyboardListener {
     fun onCandidate(word: String)
     fun onSymbolsToggle()
     fun onToolbar(action: ToolbarAction)
-    fun onBottom(action: BottomAction)
+    fun onSwitchIme()
 }
 
 class KeyboardView(context: Context) : View(context) {
@@ -39,16 +39,14 @@ class KeyboardView(context: Context) : View(context) {
     private val keyRects = ArrayList<KeyRect>()
     private val candRects = ArrayList<Pair<Candidate, RectF>>()
     private val toolbarRects = ArrayList<Pair<ToolbarAction, RectF>>()
-    private val bottomRects = ArrayList<Pair<BottomAction, RectF>>()
     private val pointerKey = HashMap<Int, KeyRect>()
     private val pointerCand = HashMap<Int, Candidate>()
 
     private val density = resources.displayMetrics.density
     private val keyHeight = 46f * density
     private val stripHeight = 48f * density
-    private val bottomHeight = 34f * density
-    private val gap = 3f * density
-    private val pad = 3f * density
+    private val gap = 1.5f * density
+    private val pad = 9f * density
     private val corner = 10f * density
 
     private val bgPaint = Paint().apply { color = C_BG }
@@ -73,7 +71,7 @@ class KeyboardView(context: Context) : View(context) {
 
     init {
         textPaints()
-        minimumHeight = (pad * 2 + stripHeight + 4 * keyHeight + 3 * gap + bottomHeight).toInt()
+        minimumHeight = (pad * 2 + stripHeight + 4 * keyHeight + 3 * gap).toInt()
     }
 
     private fun textPaints() {
@@ -121,17 +119,17 @@ class KeyboardView(context: Context) : View(context) {
         layoutKeys()
         layoutCandidates()
         layoutToolbar()
-        layoutBottom()
     }
 
     private fun layoutKeys() {
         keyRects.clear()
         val width = width.toFloat()
         if (width <= 0) return
-        val unit = (width - pad * 2) / 10f
+        val avail = width - pad * 2
+        val unit = avail / 10f
         for ((r, row) in rows.withIndex()) {
             val rowWeight = row.keys.sumOf { it.weight.toDouble() }.toFloat()
-            val usable = width - pad * 2 - row.offset * unit - (row.keys.size - 1) * gap
+            val usable = avail - row.offset * unit - (row.keys.size - 1) * gap
             var x = pad + row.offset * unit
             val y = pad + stripHeight + gap + r * (keyHeight + gap)
             for (key in row.keys) {
@@ -147,7 +145,7 @@ class KeyboardView(context: Context) : View(context) {
         candRects.clear()
         val width = width.toFloat()
         if (width <= 0) return
-        var x = pad * 2 + if (composing.isEmpty()) 0f else composePaint.measureText(composing) + pad * 2
+        var x = pad + if (composing.isEmpty()) 0f else composePaint.measureText(composing) + pad
         val top = pad
         val bottom = pad + stripHeight
         for (cand in candidates) {
@@ -165,28 +163,19 @@ class KeyboardView(context: Context) : View(context) {
         val actions = ToolbarAction.entries
         val top = pad
         val bottom = pad + stripHeight
+        val inner = width - pad * 2
         actions.forEachIndexed { i, action ->
-            val cx = width * (0.08f + 0.21f * i)
+            val cx = pad + inner * (0.08f + 0.21f * i)
             val rect = RectF(cx - stripHeight / 2, top, cx + stripHeight / 2, bottom)
             toolbarRects.add(action to rect)
         }
-        micRect.set(width - pad * 2 - stripHeight / 2, top, width - pad * 2 + stripHeight / 2, bottom)
-    }
-
-    private fun layoutBottom() {
-        bottomRects.clear()
-        val width = width.toFloat()
-        if (width <= 0) return
-        val top = height - bottomHeight
-        bottomRects.add(BottomAction.HIDE to RectF(0f, top.toFloat(), width * 0.16f, height.toFloat()))
-        bottomRects.add(BottomAction.SWITCH_IME to RectF(width * 0.84f, top.toFloat(), width, height.toFloat()))
+        micRect.set(width - pad - stripHeight, top, width - pad, bottom)
     }
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawPaint(bgPaint)
         drawStrip(canvas)
         drawKeys(canvas)
-        drawBottom(canvas)
     }
 
     private fun drawStrip(canvas: Canvas) {
@@ -275,16 +264,6 @@ class KeyboardView(context: Context) : View(context) {
         textPaints()
     }
 
-    private fun drawBottom(canvas: Canvas) {
-        if (bottomRects.isEmpty()) layoutBottom()
-        iconPaint.textSize = bottomHeight * 0.5f
-        for ((action, rect) in bottomRects) {
-            val glyph = if (action == BottomAction.HIDE) "⌄" else "🌐"
-            canvas.drawText(glyph, rect.centerX(), rect.centerY() - (iconPaint.descent() + iconPaint.ascent()) / 2, iconPaint)
-        }
-        iconPaint.textSize = stripHeight * 0.46f
-    }
-
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         setMeasuredDimension(
             getDefaultSize(suggestedMinimumWidth, widthMeasureSpec),
@@ -310,7 +289,7 @@ class KeyboardView(context: Context) : View(context) {
             when (kr.key.kind) {
                 KeyKind.SHIFT -> listener?.onShift()
                 KeyKind.MODE -> listener?.onMode()
-                KeyKind.GLOBE -> listener?.onBottom(BottomAction.SWITCH_IME)
+                KeyKind.GLOBE -> listener?.onSwitchIme()
                 KeyKind.ENTER -> listener?.onEnter()
                 KeyKind.SYMBOLS_TOGGLE -> listener?.onSymbolsToggle()
                 else -> pointerKey[id] = kr
@@ -324,9 +303,6 @@ class KeyboardView(context: Context) : View(context) {
         hitToolbar(x, y)?.let {
             listener?.onToolbar(it)
             return
-        }
-        hitBottom(x, y)?.let {
-            listener?.onBottom(it)
         }
     }
 
@@ -384,8 +360,6 @@ class KeyboardView(context: Context) : View(context) {
         }
         return toolbarRects.firstOrNull { it.second.contains(x, y) }?.first
     }
-    private fun hitBottom(x: Float, y: Float): BottomAction? = bottomRects.firstOrNull { it.second.contains(x, y) }?.first
-
     private companion object {
         val C_BG = 0xFF111417.toInt()
         val C_PILL = 0xFF3C4043.toInt()
