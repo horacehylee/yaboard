@@ -52,8 +52,14 @@ class KeyboardView(context: Context) : View(context) {
     private val pillPaint = Paint().apply { color = C_PILL }
     private val accentPaint = Paint().apply { color = C_ACCENT_BG }
     private val pressedPaint = Paint().apply { color = C_PRESSED }
-    private val candPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C_TEXT }
-    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C_HINT }
+    private val candPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = C_TEXT
+        textAlign = Paint.Align.CENTER
+    }
+    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = C_HINT
+        textAlign = Paint.Align.CENTER
+    }
     private val dividerPaint = Paint().apply { color = C_PRESSED; strokeWidth = density }
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = C_TEXT
@@ -125,12 +131,19 @@ class KeyboardView(context: Context) : View(context) {
         val avail = width - pad * 2
         val unit = (avail - 9f * gap) / 10f
         for ((r, row) in rows.withIndex()) {
-            var rowWidth = (row.keys.size - 1) * gap
-            for (key in row.keys) rowWidth += unit * key.weight
-            var x = pad + (avail - rowWidth) / 2f
+            val base = row.keys.map { unit * it.weight }
+            val extra = avail - base.sum() - (row.keys.size - 1) * gap
+            val spaceIdx = row.keys.indexOfFirst { it.kind == KeyKind.SPACE }
+            val widths = when {
+                spaceIdx >= 0 -> base.toMutableList().also { it[spaceIdx] += extra }
+                row.keys.first().kind != KeyKind.CHAR && row.keys.last().kind != KeyKind.CHAR ->
+                    base.toMutableList().also { it[0] += extra / 2f; it[it.lastIndex] += extra / 2f }
+                else -> base // pure-char row: centered
+            }
+            var x = pad + if (spaceIdx >= 0 || (row.keys.first().kind != KeyKind.CHAR && row.keys.last().kind != KeyKind.CHAR)) 0f else extra / 2f
             val y = pad + stripHeight + gap + r * (keyHeight + gap)
-            for (key in row.keys) {
-                val w = unit * key.weight
+            for ((i, key) in row.keys.withIndex()) {
+                val w = widths[i]
                 val hit = RectF(x, y, x + w, y + keyHeight)
                 keyRects.add(KeyRect(key, hit, hit))
                 x += w + gap
