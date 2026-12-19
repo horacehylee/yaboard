@@ -40,8 +40,11 @@ class KeyboardView(context: Context) : View(context) {
     private val toolbarRects = ArrayList<Pair<ToolbarAction, RectF>>()
     private val pointerKey = HashMap<Int, KeyRect>()
     private val pointerCand = HashMap<Int, Candidate>()
-
     private val density = resources.displayMetrics.density
+    private var composingRow = ""
+    private var composingVisible = false
+    private val composeRowHeight = 30f * density
+
     private val keyHeight = 46f * density
     private val stripHeight = 48f * density
     private val gap = 1.5f * density
@@ -61,6 +64,11 @@ class KeyboardView(context: Context) : View(context) {
         textAlign = Paint.Align.CENTER
     }
     private val dividerPaint = Paint().apply { color = C_PRESSED; strokeWidth = density }
+    private val composeRowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = C_ACCENT_TEXT
+        textAlign = Paint.Align.LEFT
+    }
+    private val underlinePaint = Paint().apply { color = C_ACCENT_TEXT }
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = C_TEXT
         textAlign = Paint.Align.CENTER
@@ -76,7 +84,28 @@ class KeyboardView(context: Context) : View(context) {
 
     init {
         textPaints()
-        minimumHeight = (pad * 2 + stripHeight + 4 * keyHeight + 3 * gap).toInt()
+        minimumHeight = calcHeight()
+    }
+
+    private fun calcHeight(): Int =
+        (pad * 2 + (if (composingVisible) composeRowHeight + gap else 0f) + stripHeight + 4 * keyHeight + 3 * gap).toInt()
+
+    private fun contentTop(): Float = pad + (if (composingVisible) composeRowHeight + gap else 0f)
+
+    // CJK composing code (radicals) previews on its own row above the strip;
+    // the target field stays untouched until a word commits.
+    fun setComposing(text: String) {
+        composingRow = text
+        val visible = cjkMode && text.isNotEmpty()
+        if (visible != composingVisible) {
+            composingVisible = visible
+            minimumHeight = calcHeight()
+            requestLayout()
+            layoutKeys()
+            layoutCandidates()
+            layoutToolbar()
+        }
+        invalidate()
     }
 
     private fun textPaints() {
@@ -85,6 +114,8 @@ class KeyboardView(context: Context) : View(context) {
         candPaint.textSize = stripHeight * 0.44f
         iconPaint.textSize = stripHeight * 0.46f
         enterPaint.textSize = keyHeight * 0.40f
+        composeRowPaint.textSize = composeRowHeight * 0.7f
+        underlinePaint.strokeWidth = density
     }
 
     private val micRect = RectF()
@@ -141,7 +172,7 @@ class KeyboardView(context: Context) : View(context) {
                 else -> base // pure-char row: centered
             }
             var x = pad + if (spaceIdx >= 0 || (row.keys.first().kind != KeyKind.CHAR && row.keys.last().kind != KeyKind.CHAR)) 0f else extra / 2f
-            val y = pad + stripHeight + gap + r * (keyHeight + gap)
+            val y = contentTop() + stripHeight + gap + r * (keyHeight + gap)
             for ((i, key) in row.keys.withIndex()) {
                 val w = widths[i]
                 val hit = RectF(x, y, x + w, y + keyHeight)
@@ -155,8 +186,8 @@ class KeyboardView(context: Context) : View(context) {
         candRects.clear()
         val width = width.toFloat()
         if (width <= 0) return
-        val top = pad
-        val bottom = pad + stripHeight
+        val top = contentTop()
+        val bottom = contentTop() + stripHeight
         if (candidates.isEmpty()) return
         val rightZone = if (cjkMode) stripHeight * 0.8f else micRect.width()
         val left = pad
@@ -181,8 +212,8 @@ class KeyboardView(context: Context) : View(context) {
         val width = width.toFloat()
         if (width <= 0) return
         val actions = ToolbarAction.entries
-        val top = pad
-        val bottom = pad + stripHeight
+        val top = contentTop()
+        val bottom = contentTop() + stripHeight
         val inner = width - pad * 2
         actions.forEachIndexed { i, action ->
             val cx = pad + inner * (0.08f + 0.21f * i)
@@ -194,12 +225,21 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawPaint(bgPaint)
+        drawComposeRow(canvas)
         drawStrip(canvas)
         drawKeys(canvas)
     }
 
+    private fun drawComposeRow(canvas: Canvas) {
+        if (!composingVisible || composingRow.isEmpty()) return
+        val baseline = pad + composeRowHeight * 0.72f
+        val textWidth = composeRowPaint.measureText(composingRow)
+        canvas.drawText(composingRow, pad, baseline, composeRowPaint)
+        canvas.drawLine(pad, baseline + density * 2f, pad + textWidth, baseline + density * 2f, underlinePaint)
+    }
+
     private fun drawStrip(canvas: Canvas) {
-        val midY = pad + stripHeight / 2
+        val midY = contentTop() + stripHeight / 2
         if (candidates.isEmpty()) {
             if (toolbarRects.isEmpty()) layoutToolbar()
             val glyphs = mapOf(
