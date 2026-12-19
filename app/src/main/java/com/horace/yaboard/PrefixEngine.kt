@@ -12,6 +12,7 @@ class PrefixEngine(
     assetName: String,
     private val fuzzy: Boolean = false,
     private val maxKeyLength: Int = 0, // 0 = no limit
+    private val typoTolerance: Boolean = false,
 ) {
 
     private val bytes: ByteArray
@@ -49,6 +50,7 @@ class PrefixEngine(
                 i++
             }
         }
+        if (typoTolerance && query.length >= 3) collectTypos(query, picked, hits)
         val exacts = ArrayList<Candidate>()
         val partials = ArrayList<Candidate>()
         for ((word, hit) in hits) {
@@ -80,6 +82,49 @@ class PrefixEngine(
             if (score > hit.score) hit.score = score
             if (exact) hit.exact = true
         }
+    }
+
+    // Bounded edit-distance corrections so typos like "helo" surface "hello".
+    private fun collectTypos(query: String, picked: Map<String, Int>, hits: HashMap<String, Hit>) {
+        val max = if (query.length <= 4) 1 else 2
+        for (off in offsets) {
+            var end = off
+            while (bytes[end] != '\t'.code.toByte()) end++
+            val key = String(bytes, off, end - off, Charsets.UTF_8)
+            if (Math.abs(key.length - query.length) > max) continue
+            val d = editDistanceWithin(query, key, max)
+            if (d !in 1..max) continue
+            var lineEnd = off
+            while (bytes[lineEnd] != '\n'.code.toByte()) lineEnd++
+            var tab1 = off
+            while (bytes[tab1] != '\t'.code.toByte()) tab1++
+            var wt2 = lineEnd - 1
+            while (bytes[wt2] != '\t'.code.toByte()) wt2--
+            val w = parseWeight(wt2 + 1, lineEnd)
+            val word = String(bytes, tab1 + 1, wt2 - tab1 - 1, Charsets.UTF_8)
+            val score = w / (1.0 + 3.0 * d) * (1.0 + 2.0 * (picked[word] ?: 0))
+            val hit = hits[word]
+            if (hit == null) hits[word] = Hit(score, false) else if (score > hit.score) hit.score = score
+        }
+    }
+
+    private fun editDistanceWithin(a: String, b: String, max: Int): Int {
+        if (Math.abs(a.length - b.length) > max) return max + 1
+        val dp = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            var prev = dp[0]
+            dp[0] = i
+            var rowMin = dp[0]
+            for (j in 1..b.length) {
+                val old = dp[j]
+                val cur = minOf(old + 1, dp[j - 1] + 1, prev + if (a[i - 1] == b[j - 1]) 0 else 1)
+                dp[j] = cur
+                prev = old
+                if (cur < rowMin) rowMin = cur
+            }
+            if (rowMin > max) return max + 1
+        }
+        return dp[b.length]
     }
 
     private fun lowerBound(query: ByteArray): Int {

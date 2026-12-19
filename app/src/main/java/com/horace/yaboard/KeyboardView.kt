@@ -30,7 +30,6 @@ class KeyboardView(context: Context) : View(context) {
     private var symbolsOn = false
     private var cjkMode = false
     private var shift = false
-    private var composing = ""
     private var candidates: List<Candidate> = emptyList()
     private var modeLabel = "EN"
     private var enterIcon = EnterIcon.ENTER
@@ -54,8 +53,8 @@ class KeyboardView(context: Context) : View(context) {
     private val accentPaint = Paint().apply { color = C_ACCENT_BG }
     private val pressedPaint = Paint().apply { color = C_PRESSED }
     private val candPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C_TEXT }
-    private val composePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C_ACCENT_TEXT }
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C_HINT }
+    private val dividerPaint = Paint().apply { color = C_PRESSED; strokeWidth = density }
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = C_TEXT
         textAlign = Paint.Align.CENTER
@@ -78,7 +77,6 @@ class KeyboardView(context: Context) : View(context) {
         keyPaint.textSize = keyHeight * 0.40f
         hintPaint.textSize = keyHeight * 0.22f
         candPaint.textSize = stripHeight * 0.44f
-        composePaint.textSize = stripHeight * 0.44f
         iconPaint.textSize = stripHeight * 0.46f
         enterPaint.textSize = keyHeight * 0.40f
     }
@@ -107,9 +105,8 @@ class KeyboardView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun setCandidates(list: List<Candidate>, composingText: String) {
+    fun setCandidates(list: List<Candidate>) {
         candidates = list.take(5)
-        composing = composingText
         layoutCandidates()
         invalidate()
     }
@@ -145,14 +142,15 @@ class KeyboardView(context: Context) : View(context) {
         candRects.clear()
         val width = width.toFloat()
         if (width <= 0) return
-        var x = pad + if (composing.isEmpty()) 0f else composePaint.measureText(composing) + pad
         val top = pad
         val bottom = pad + stripHeight
-        for (cand in candidates) {
-            val w = candPaint.measureText(cand.word) + pad * 6
-            if (x + w > width * 0.86f) break
-            candRects.add(cand to RectF(x, top, x + w, bottom))
-            x += w + gap
+        if (candidates.isEmpty()) return
+        val rightZone = if (cjkMode) stripHeight * 0.8f else micRect.width()
+        val left = pad
+        val right = width - pad - rightZone - gap
+        val cellW = (right - left) / candidates.size
+        candidates.forEachIndexed { i, cand ->
+            candRects.add(cand to RectF(left + cellW * i, top, left + cellW * (i + 1), bottom))
         }
     }
 
@@ -180,7 +178,7 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun drawStrip(canvas: Canvas) {
         val midY = pad + stripHeight / 2
-        if (candidates.isEmpty() && composing.isEmpty()) {
+        if (candidates.isEmpty()) {
             if (toolbarRects.isEmpty()) layoutToolbar()
             val glyphs = mapOf(
                 ToolbarAction.GRID to "▦",
@@ -193,16 +191,20 @@ class KeyboardView(context: Context) : View(context) {
                 canvas.drawText(glyphs[action].orEmpty(), rect.centerX(), midY + iconPaint.textSize / 3, iconPaint)
             }
         } else {
-            if (composing.isNotEmpty()) {
-                canvas.drawText(composing, pad * 2, midY + composePaint.textSize / 3, composePaint)
-            }
             for ((cand, rect) in candRects) {
-                if (rect === candRects.firstOrNull()?.second) {
-                    canvas.drawRoundRect(rect, corner, corner, pillPaint)
-                }
                 canvas.drawText(cand.word, rect.centerX(), midY + candPaint.textSize / 3, candPaint)
             }
-            canvas.drawText("🎙", micRect.centerX(), midY + iconPaint.textSize / 3, iconPaint)
+            for (i in 1 until candRects.size) {
+                val x = candRects[i].second.left
+                canvas.drawLine(x, midY - stripHeight * 0.25f, x, midY + stripHeight * 0.25f, dividerPaint)
+            }
+            if (cjkMode) {
+                iconPaint.textSize = stripHeight * 0.5f
+                canvas.drawText("⌄", width - pad - stripHeight * 0.4f, midY + iconPaint.textSize / 3, iconPaint)
+                iconPaint.textSize = stripHeight * 0.46f
+            } else {
+                canvas.drawText("🎙", micRect.centerX(), midY + iconPaint.textSize / 3, iconPaint)
+            }
         }
     }
 
@@ -355,7 +357,7 @@ class KeyboardView(context: Context) : View(context) {
     private fun hitKey(x: Float, y: Float): KeyRect? = keyRects.firstOrNull { it.hit.contains(x, y) }
     private fun hitCandidate(x: Float, y: Float): Candidate? = candRects.firstOrNull { it.second.contains(x, y) }?.first
     private fun hitToolbar(x: Float, y: Float): ToolbarAction? {
-        if (candidates.isNotEmpty() || composing.isNotEmpty()) {
+        if (candidates.isNotEmpty()) {
             return if (micRect.contains(x, y)) ToolbarAction.MIC else null
         }
         return toolbarRects.firstOrNull { it.second.contains(x, y) }?.first

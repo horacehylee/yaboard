@@ -84,6 +84,7 @@ class ImeService : InputMethodService(), KeyboardListener {
         if (buffer.isEmpty()) capitalizeFirst = shift
         buffer.append(if (shift) output.uppercase() else output)
         consumeShift()
+        updateComposing()
         refreshCandidates()
         keyboard?.setShift(shift)
     }
@@ -96,6 +97,12 @@ class ImeService : InputMethodService(), KeyboardListener {
     override fun onBackspace() {
         if (buffer.isNotEmpty()) {
             buffer.deleteCharAt(buffer.length - 1)
+            if (buffer.isEmpty()) {
+                currentInputConnection?.setComposingText("", 1)
+                currentInputConnection?.finishComposingText()
+            } else {
+                updateComposing()
+            }
             refreshCandidates()
         } else {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
@@ -116,15 +123,16 @@ class ImeService : InputMethodService(), KeyboardListener {
     override fun onSpace() {
         when {
             buffer.isEmpty() -> currentInputConnection?.commitText(" ", 1)
-            candidates.isNotEmpty() -> commitText(displayWord(candidates.first().word), trailingSpace = mode == Mode.EN)
-            else -> commitText(displayWord(buffer.toString()), trailingSpace = mode == Mode.EN)
+            mode == Mode.EN -> commitFinal(displayWord(buffer.toString()), trailingSpace = true)
+            candidates.isNotEmpty() -> commitFinal(candidates.first().word)
+            else -> currentInputConnection?.finishComposingText()
         }
         clearBuffer()
     }
 
     override fun onEnter() {
         if (buffer.isNotEmpty()) {
-            currentInputConnection?.commitText(displayWord(buffer.toString()), 1)
+            commitFinal(displayWord(buffer.toString()))
             clearBuffer()
         }
         val action = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
@@ -142,7 +150,11 @@ class ImeService : InputMethodService(), KeyboardListener {
     }
 
     override fun onCandidate(word: String) {
-        commitText(displayWord(word), trailingSpace = mode == Mode.EN)
+        if (mode == Mode.EN) {
+            commitFinal(displayWord(word), trailingSpace = true)
+        } else {
+            commitFinal(word)
+        }
         val key = "pick:$word"
         prefs.edit().putInt(key, prefs.getInt(key, 0) + 1).apply()
         clearBuffer()
@@ -173,23 +185,39 @@ class ImeService : InputMethodService(), KeyboardListener {
     private fun refreshCandidates() {
         val query = buffer.toString().lowercase()
         candidates = when (mode) {
-            Mode.EN -> engine("english.tsv").candidates(query, picked())
+            Mode.EN -> engine("english.tsv", typoTolerance = true).candidates(query, picked())
             Mode.CANGJIE -> engine("cangjie3.tsv").candidates(query, picked())
             Mode.QUICK -> engine("quick3.tsv").candidates(query, picked())
         }
-        keyboard?.setCandidates(candidates, buffer.toString())
+        keyboard?.setCandidates(candidates)
     }
 
-    private fun engine(asset: String, maxKeyLength: Int = 0): PrefixEngine =
-        engines.getOrPut("$asset#$maxKeyLength") { PrefixEngine(this, asset, maxKeyLength = maxKeyLength) }
+    private fun engine(asset: String, maxKeyLength: Int = 0, typoTolerance: Boolean = false): PrefixEngine =
+        engines.getOrPut("$asset#$maxKeyLength#$typoTolerance") {
+            PrefixEngine(this, asset, maxKeyLength = maxKeyLength, typoTolerance = typoTolerance)
+        }
 
     private fun displayWord(word: String): String {
         if (mode != Mode.EN || !capitalizeFirst || word.isEmpty()) return word
         return word.replaceFirstChar { it.uppercase() }
     }
 
-    private fun commitText(text: String, trailingSpace: Boolean = false) {
-        currentInputConnection?.commitText(if (trailingSpace) "$text " else text, 1)
+    // The composing region shows typed text in the field (letters for EN,
+    // radicals for Cangjie/Quick), and commitFinal replaces it in place.
+    private fun updateComposing() {
+        currentInputConnection?.setComposingText(composingDisplay(), 1)
+    }
+
+    private fun composingDisplay(): String = when (mode) {
+        Mode.EN -> displayWord(buffer.toString())
+        else -> buffer.map { Layouts.radicals[it] ?: it }.joinToString("")
+    }
+
+    private fun commitFinal(text: String, trailingSpace: Boolean = false) {
+        val ic = currentInputConnection ?: return
+        ic.setComposingText(text, 1)
+        ic.finishComposingText()
+        if (trailingSpace) ic.commitText(" ", 1)
     }
 
     private fun picked(): Map<String, Int> {
@@ -201,10 +229,11 @@ class ImeService : InputMethodService(), KeyboardListener {
     }
 
     private fun clearBuffer() {
+        currentInputConnection?.finishComposingText()
         buffer.setLength(0)
         capitalizeFirst = false
         candidates = emptyList()
-        keyboard?.setCandidates(emptyList(), "")
+        keyboard?.setCandidates(emptyList())
     }
 
     private fun consumeShift() {
