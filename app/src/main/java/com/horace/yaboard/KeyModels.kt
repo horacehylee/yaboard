@@ -35,8 +35,8 @@ object Layouts {
     )
 
     fun letters(): List<Row> = listOf(
-        Row("qwertyuiop".mapIndexed { i, c -> Key(c.toString(), KeyKind.CHAR, c.toString(), hint = "${(i + 1) % 10}") }, offset = 0.15f),
-        Row("asdfghjkl".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }, offset = 0.6f),
+        Row("qwertyuiop".mapIndexed { i, c -> Key(c.toString(), KeyKind.CHAR, c.toString(), hint = "${(i + 1) % 10}") }),
+        Row("asdfghjkl".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }, offset = 0.5f),
         Row(
             listOf(
                 Key("⇧", KeyKind.SHIFT, weight = 1.3f),

@@ -45,7 +45,7 @@ class KeyboardView(context: Context) : View(context) {
     private val keyHeight = 46f * density
     private val stripHeight = 48f * density
     private val gap = 1.5f * density
-    private val pad = 9f * density
+    private val pad = 7f * density
     private val corner = 10f * density
 
     private val bgPaint = Paint().apply { color = C_BG }
