@@ -15,75 +15,102 @@ interface KeyboardListener {
     fun onShift()
     fun onBackspace()
     fun onMode()
-    fun onMic()
     fun onSpace()
     fun onEnter()
     fun onCandidate(word: String)
+    fun onSymbolsToggle()
+    fun onToolbar(action: ToolbarAction)
+    fun onBottom(action: BottomAction)
 }
 
 class KeyboardView(context: Context) : View(context) {
 
     var listener: KeyboardListener? = null
 
-    private val rows = Layouts.qwerty()
-    private val keyRects = ArrayList<KeyRect>()
-    private val candidateRects = ArrayList<Pair<Candidate, RectF>>()
-    private val pointerKey = HashMap<Int, KeyRect>()
-    private val pointerCand = HashMap<Int, Candidate>()
-
-    private var mode = 0 // 0 = English, 1 = Jyutping
+    private var symbolsOn = false
+    private var cjkMode = false
     private var shift = false
     private var composing = ""
     private var candidates: List<Candidate> = emptyList()
+    private var modeLabel = "EN"
+    private var enterIcon = EnterIcon.ENTER
+
+    private val rows get() = if (symbolsOn) Layouts.symbols() else Layouts.letters()
+    private val keyRects = ArrayList<KeyRect>()
+    private val candRects = ArrayList<Pair<Candidate, RectF>>()
+    private val toolbarRects = ArrayList<Pair<ToolbarAction, RectF>>()
+    private val bottomRects = ArrayList<Pair<BottomAction, RectF>>()
+    private val pointerKey = HashMap<Int, KeyRect>()
+    private val pointerCand = HashMap<Int, Candidate>()
 
     private val density = resources.displayMetrics.density
-    private val keyHeight = 52f * density
-    private val candHeight = 40f * density
+    private val keyHeight = 46f * density
+    private val stripHeight = 48f * density
+    private val bottomHeight = 34f * density
     private val gap = 3f * density
     private val pad = 3f * density
-    private val corner = 8f * density
+    private val corner = 10f * density
 
     private val bgPaint = Paint().apply { color = C_BG }
-    private val keyPaint = Paint().apply { color = C_KEY }
-    private val pressedPaint = Paint().apply { color = C_KEY_PRESSED }
-    private val specialPaint = Paint().apply { color = C_SPECIAL }
-    private val candHighlightPaint = Paint().apply { color = C_CAND_BG }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val pillPaint = Paint().apply { color = C_PILL }
+    private val accentPaint = Paint().apply { color = C_ACCENT_BG }
+    private val pressedPaint = Paint().apply { color = C_PRESSED }
+    private val candPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C_TEXT }
+    private val composePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C_ACCENT_TEXT }
+    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C_HINT }
+    private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = C_TEXT
         textAlign = Paint.Align.CENTER
-        typeface = Typeface.DEFAULT_BOLD
+        typeface = Typeface.DEFAULT
     }
-    private val candPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C_TEXT }
-    private val composePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C_ACCENT }
+    private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C_HINT }
+    private val enterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+        textAlign = Paint.Align.CENTER
+    }
 
-    private class KeyRect(val key: Key, val rect: RectF)
+    private class KeyRect(val key: Key, val hit: RectF, val draw: RectF)
 
     init {
-        minimumHeight = (pad * 2 + candHeight + rows.size * keyHeight + (rows.size - 1) * gap).toInt()
-        textPaint.textSize = keyHeight * 0.32f
-        candPaint.textSize = candHeight * 0.42f
-        composePaint.textSize = candHeight * 0.42f
+        textPaints()
+        minimumHeight = (pad * 2 + stripHeight + 4 * keyHeight + 3 * gap + bottomHeight).toInt()
     }
 
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension(
-            getDefaultSize(suggestedMinimumWidth, widthMeasureSpec),
-            resolveSize(minimumHeight, heightMeasureSpec),
-        )
+    private fun textPaints() {
+        keyPaint.textSize = keyHeight * 0.40f
+        hintPaint.textSize = keyHeight * 0.22f
+        candPaint.textSize = stripHeight * 0.44f
+        composePaint.textSize = stripHeight * 0.44f
+        iconPaint.textSize = stripHeight * 0.46f
+        enterPaint.textSize = keyHeight * 0.40f
     }
 
-    fun setMode(newMode: Int) {
-        mode = newMode
-        invalidate()
-    }
+    private val micRect = RectF()
 
     fun setShift(on: Boolean) {
         shift = on
         invalidate()
     }
 
+    fun setMode(label: String, cjk: Boolean) {
+        modeLabel = label
+        cjkMode = cjk
+        invalidate()
+    }
+
+    fun setEnterIcon(icon: EnterIcon) {
+        enterIcon = icon
+        invalidate()
+    }
+
+    fun setSymbols(on: Boolean) {
+        symbolsOn = on
+        layoutKeys()
+        invalidate()
+    }
+
     fun setCandidates(list: List<Candidate>, composingText: String) {
-        candidates = list.take(9)
+        candidates = list.take(5)
         composing = composingText
         layoutCandidates()
         invalidate()
@@ -93,72 +120,176 @@ class KeyboardView(context: Context) : View(context) {
         super.onSizeChanged(w, h, oldw, oldh)
         layoutKeys()
         layoutCandidates()
+        layoutToolbar()
+        layoutBottom()
     }
 
     private fun layoutKeys() {
         keyRects.clear()
         val width = width.toFloat()
         if (width <= 0) return
+        val unit = (width - pad * 2) / 10f
         for ((r, row) in rows.withIndex()) {
-            val rowWeight = row.sumOf { it.weight.toDouble() }.toFloat()
-            val usable = width - pad * 2 - (row.size - 1) * gap
-            var x = pad
-            val y = pad + candHeight + gap + r * (keyHeight + gap)
-            for (key in row) {
+            val rowWeight = row.keys.sumOf { it.weight.toDouble() }.toFloat()
+            val usable = width - pad * 2 - row.offset * unit - (row.keys.size - 1) * gap
+            var x = pad + row.offset * unit
+            val y = pad + stripHeight + gap + r * (keyHeight + gap)
+            for (key in row.keys) {
                 val w = usable * key.weight / rowWeight
-                val rect = RectF(x, y, x + w, y + keyHeight)
-                keyRects.add(KeyRect(key, rect))
+                val hit = RectF(x, y, x + w, y + keyHeight)
+                keyRects.add(KeyRect(key, hit, hit))
                 x += w + gap
             }
         }
     }
 
     private fun layoutCandidates() {
-        candidateRects.clear()
+        candRects.clear()
         val width = width.toFloat()
         if (width <= 0) return
-        candPaint.textSize = candHeight * 0.42f
-        var x = pad + if (composing.isEmpty()) 0f else composePaint.measureText(composing) + gap
+        var x = pad * 2 + if (composing.isEmpty()) 0f else composePaint.measureText(composing) + pad * 2
+        val top = pad
+        val bottom = pad + stripHeight
         for (cand in candidates) {
-            val w = candPaint.measureText(cand.word) + pad * 5
-            if (x + w > width - pad) break
-            candidateRects.add(cand to RectF(x, pad, x + w, pad + candHeight))
+            val w = candPaint.measureText(cand.word) + pad * 6
+            if (x + w > width * 0.86f) break
+            candRects.add(cand to RectF(x, top, x + w, bottom))
             x += w + gap
         }
     }
 
+    private fun layoutToolbar() {
+        toolbarRects.clear()
+        val width = width.toFloat()
+        if (width <= 0) return
+        val actions = ToolbarAction.entries
+        val top = pad
+        val bottom = pad + stripHeight
+        actions.forEachIndexed { i, action ->
+            val cx = width * (0.08f + 0.21f * i)
+            val rect = RectF(cx - stripHeight / 2, top, cx + stripHeight / 2, bottom)
+            toolbarRects.add(action to rect)
+        }
+        micRect.set(width - pad * 2 - stripHeight / 2, top, width - pad * 2 + stripHeight / 2, bottom)
+    }
+
+    private fun layoutBottom() {
+        bottomRects.clear()
+        val width = width.toFloat()
+        if (width <= 0) return
+        val top = height - bottomHeight
+        bottomRects.add(BottomAction.HIDE to RectF(0f, top.toFloat(), width * 0.16f, height.toFloat()))
+        bottomRects.add(BottomAction.SWITCH_IME to RectF(width * 0.84f, top.toFloat(), width, height.toFloat()))
+    }
+
     override fun onDraw(canvas: Canvas) {
         canvas.drawPaint(bgPaint)
-        composePaint.textSize = candHeight * 0.42f
-        if (composing.isNotEmpty()) {
-            canvas.drawText(composing, pad, pad + candHeight * 0.72f, composePaint)
+        drawStrip(canvas)
+        drawKeys(canvas)
+        drawBottom(canvas)
+    }
+
+    private fun drawStrip(canvas: Canvas) {
+        val midY = pad + stripHeight / 2
+        if (candidates.isEmpty() && composing.isEmpty()) {
+            if (toolbarRects.isEmpty()) layoutToolbar()
+            val glyphs = mapOf(
+                ToolbarAction.GRID to "▦",
+                ToolbarAction.EMOJI to "☺",
+                ToolbarAction.CLIPBOARD to "✎",
+                ToolbarAction.SETTINGS to "⚙",
+                ToolbarAction.MIC to "🎙",
+            )
+            for ((action, rect) in toolbarRects) {
+                canvas.drawText(glyphs[action].orEmpty(), rect.centerX(), midY + iconPaint.textSize / 3, iconPaint)
+            }
+        } else {
+            if (composing.isNotEmpty()) {
+                canvas.drawText(composing, pad * 2, midY + composePaint.textSize / 3, composePaint)
+            }
+            for ((cand, rect) in candRects) {
+                if (rect === candRects.firstOrNull()?.second) {
+                    canvas.drawRoundRect(rect, corner, corner, pillPaint)
+                }
+                canvas.drawText(cand.word, rect.centerX(), midY + candPaint.textSize / 3, candPaint)
+            }
+            canvas.drawText("🎙", micRect.centerX(), midY + iconPaint.textSize / 3, iconPaint)
         }
-        candidates.forEachIndexed { i, cand ->
-            val rect = candidateRects.getOrNull(i)?.second ?: return@forEachIndexed
-            if (i == 0) canvas.drawRoundRect(rect, corner, corner, candHighlightPaint)
-            val cx = rect.centerX()
-            val cy = rect.centerY() - (candPaint.descent() + candPaint.ascent()) / 2f
-            canvas.drawText(cand.word, cx, cy, candPaint)
-        }
-        textPaint.textSize = keyHeight * 0.32f
+    }
+
+    private fun drawKeys(canvas: Canvas) {
         for (kr in keyRects) {
+            val key = kr.key
             val pressed = pointerKey.containsValue(kr)
-            val special = kr.key.kind != KeyKind.CHAR
-            canvas.drawRoundRect(kr.rect, corner, corner, if (pressed) pressedPaint else if (special) specialPaint else keyPaint)
-            val label = when {
-                kr.key.kind == KeyKind.MODE -> if (mode == 0) "EN" else "粵"
-                kr.key.kind == KeyKind.CHAR && shift -> kr.key.label.uppercase()
-                else -> kr.key.label
+            when (key.kind) {
+                KeyKind.CHAR -> {
+                    if (pressed) canvas.drawRoundRect(kr.draw, corner, corner, pressedPaint)
+                    val cy = kr.draw.centerY() - (keyPaint.descent() + keyPaint.ascent()) / 2
+                    val cx = kr.draw.centerX()
+                    val cjkLabel = cjkMode && key.output.length == 1 && Layouts.radicals.containsKey(key.output[0])
+                    if (cjkLabel) {
+                        keyPaint.textSize = keyHeight * 0.36f
+                        canvas.drawText(Layouts.radicals[key.output[0]].orEmpty(), cx, cy, keyPaint)
+                        hintPaint.textAlign = Paint.Align.RIGHT
+                        canvas.drawText(key.output, kr.draw.right - pad * 2, kr.draw.top + hintPaint.textSize * 1.4f, hintPaint)
+                        hintPaint.textAlign = Paint.Align.LEFT
+                    } else {
+                        keyPaint.textSize = keyHeight * 0.40f
+                        val label = if (shift && key.output.length == 1) key.output.uppercase() else key.label
+                        canvas.drawText(label, cx, cy, keyPaint)
+                        if (key.hint.isNotEmpty() && key.hint != key.label) {
+                            hintPaint.textAlign = Paint.Align.RIGHT
+                            canvas.drawText(key.hint, kr.draw.right - pad * 2, kr.draw.top + hintPaint.textSize * 1.4f, hintPaint)
+                            hintPaint.textAlign = Paint.Align.LEFT
+                        }
+                    }
+                }
+                KeyKind.SPACE -> {
+                    val pill = RectF(kr.draw.left + pad, kr.draw.top + pad, kr.draw.right - pad, kr.draw.bottom - pad)
+                    if (pressed) canvas.drawRoundRect(pill, corner, corner, pressedPaint) else canvas.drawRoundRect(pill, corner, corner, pillPaint)
+                    keyPaint.textSize = keyHeight * 0.30f
+                    canvas.drawText(modeLabel, pill.centerX(), pill.centerY() - (keyPaint.descent() + keyPaint.ascent()) / 2, keyPaint)
+                }
+                KeyKind.MODE, KeyKind.SYMBOLS_TOGGLE -> {
+                    val pill = RectF(kr.draw.left + pad, kr.draw.top + pad, kr.draw.right - pad, kr.draw.bottom - pad)
+                    if (pressed) canvas.drawRoundRect(pill, corner, corner, pressedPaint) else canvas.drawRoundRect(pill, corner, corner, pillPaint)
+                    keyPaint.textSize = keyHeight * 0.32f
+                    val label = if (key.kind == KeyKind.MODE) modeLabel else if (symbolsOn) "ABC" else "123"
+                    canvas.drawText(label, pill.centerX(), pill.centerY() - (keyPaint.descent() + keyPaint.ascent()) / 2, keyPaint)
+                }
+                KeyKind.ENTER -> {
+                    val pill = RectF(kr.draw.left + pad, kr.draw.top + pad, kr.draw.right - pad, kr.draw.bottom - pad)
+                    if (pressed) canvas.drawRoundRect(pill, corner, corner, pressedPaint) else canvas.drawRoundRect(pill, corner, corner, accentPaint)
+                    enterPaint.textAlign = Paint.Align.CENTER
+                    canvas.drawText(enterIcon.glyph, pill.centerX(), pill.centerY() - (enterPaint.descent() + enterPaint.ascent()) / 2, enterPaint)
+                }
+                KeyKind.SHIFT, KeyKind.BACKSPACE, KeyKind.GLOBE -> {
+                    if (pressed) canvas.drawRoundRect(kr.draw, corner, corner, pressedPaint)
+                    val paint = if (key.kind == KeyKind.SHIFT && shift) iconPaint.apply { color = C_ACCENT_TEXT } else iconPaint
+                    paint.textSize = keyHeight * 0.46f
+                    canvas.drawText(key.label, kr.draw.centerX(), kr.draw.centerY() - (paint.descent() + paint.ascent()) / 2, paint)
+                    if (key.kind == KeyKind.SHIFT && shift) iconPaint.color = C_HINT
+                }
             }
-            if (kr.key.kind == KeyKind.MODE || kr.key.kind == KeyKind.CHAR && shift) {
-                textPaint.color = C_ACCENT
-            } else {
-                textPaint.color = C_TEXT
-            }
-            val cx = kr.rect.centerX()
-            val cy = kr.rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
-            canvas.drawText(label, cx, cy, textPaint)
         }
+        textPaints()
+    }
+
+    private fun drawBottom(canvas: Canvas) {
+        if (bottomRects.isEmpty()) layoutBottom()
+        iconPaint.textSize = bottomHeight * 0.5f
+        for ((action, rect) in bottomRects) {
+            val glyph = if (action == BottomAction.HIDE) "⌄" else "🌐"
+            canvas.drawText(glyph, rect.centerX(), rect.centerY() - (iconPaint.descent() + iconPaint.ascent()) / 2, iconPaint)
+        }
+        iconPaint.textSize = stripHeight * 0.46f
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        setMeasuredDimension(
+            getDefaultSize(suggestedMinimumWidth, widthMeasureSpec),
+            resolveSize(minimumHeight, heightMeasureSpec),
+        )
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -166,11 +297,7 @@ class KeyboardView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> press(event)
             MotionEvent.ACTION_MOVE -> drag(event)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> release(event)
-            MotionEvent.ACTION_CANCEL -> {
-                pointerKey.clear()
-                pointerCand.clear()
-                invalidate()
-            }
+            MotionEvent.ACTION_CANCEL -> clearPointers()
         }
         return true
     }
@@ -183,12 +310,24 @@ class KeyboardView(context: Context) : View(context) {
             when (kr.key.kind) {
                 KeyKind.SHIFT -> listener?.onShift()
                 KeyKind.MODE -> listener?.onMode()
-                KeyKind.MIC -> listener?.onMic()
+                KeyKind.GLOBE -> listener?.onBottom(BottomAction.SWITCH_IME)
                 KeyKind.ENTER -> listener?.onEnter()
+                KeyKind.SYMBOLS_TOGGLE -> listener?.onSymbolsToggle()
                 else -> pointerKey[id] = kr
             }
-        } ?: hitCandidate(x, y)?.let { pointerCand[id] = it }
-        invalidate()
+            return
+        }
+        hitCandidate(x, y)?.let {
+            pointerCand[id] = it
+            return
+        }
+        hitToolbar(x, y)?.let {
+            listener?.onToolbar(it)
+            return
+        }
+        hitBottom(x, y)?.let {
+            listener?.onBottom(it)
+        }
     }
 
     private fun drag(event: MotionEvent) {
@@ -217,10 +356,7 @@ class KeyboardView(context: Context) : View(context) {
         val id = event.getPointerId(idx)
         val kr = pointerKey.remove(id)
         val cand = pointerCand.remove(id)
-        if (event.actionMasked == MotionEvent.ACTION_UP) {
-            pointerKey.clear()
-            pointerCand.clear()
-        }
+        if (event.actionMasked == MotionEvent.ACTION_UP) clearPointers()
         if (cand != null) {
             listener?.onCandidate(cand.word)
         } else if (kr != null) {
@@ -234,18 +370,30 @@ class KeyboardView(context: Context) : View(context) {
         invalidate()
     }
 
-    private fun hitKey(x: Float, y: Float): KeyRect? = keyRects.firstOrNull { it.rect.contains(x, y) }
+    private fun clearPointers() {
+        pointerKey.clear()
+        pointerCand.clear()
+        invalidate()
+    }
 
-    private fun hitCandidate(x: Float, y: Float): Candidate? =
-        candidateRects.firstOrNull { it.second.contains(x, y) }?.first
+    private fun hitKey(x: Float, y: Float): KeyRect? = keyRects.firstOrNull { it.hit.contains(x, y) }
+    private fun hitCandidate(x: Float, y: Float): Candidate? = candRects.firstOrNull { it.second.contains(x, y) }?.first
+    private fun hitToolbar(x: Float, y: Float): ToolbarAction? {
+        if (candidates.isNotEmpty() || composing.isNotEmpty()) {
+            return if (micRect.contains(x, y)) ToolbarAction.MIC else null
+        }
+        return toolbarRects.firstOrNull { it.second.contains(x, y) }?.first
+    }
+    private fun hitBottom(x: Float, y: Float): BottomAction? = bottomRects.firstOrNull { it.second.contains(x, y) }?.first
 
     private companion object {
-        val C_BG = 0xFF101418.toInt()
-        val C_KEY = 0xFF262B31.toInt()
-        val C_KEY_PRESSED = 0xFF3A4149.toInt()
-        val C_SPECIAL = 0xFF1B2026.toInt()
-        val C_CAND_BG = 0xFF2A3138.toInt()
+        val C_BG = 0xFF111417.toInt()
+        val C_PILL = 0xFF3C4043.toInt()
+        val C_PRESSED = 0xFF5F6368.toInt()
+        val C_ACCENT_BG = 0xFF4C8DF6.toInt()
         val C_TEXT = 0xFFE8EAED.toInt()
-        val C_ACCENT = 0xFF8AB4F8.toInt()
+        val C_HINT = 0xFF9AA0A6.toInt()
+        val C_ACCENT_TEXT = 0xFF8AB4F8.toInt()
     }
 }
+

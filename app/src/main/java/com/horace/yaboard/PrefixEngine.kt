@@ -3,35 +3,42 @@ package com.horace.yaboard
 import android.content.Context
 
 /**
- * Toneless Jyutping prefix lookup over a pre-sorted TSV (key, word, weight).
- * The asset stays as raw UTF-8 bytes with an offset index, so memory cost is
- * the file size plus one int per record, not hundreds of Java strings.
- * Keys are syllables concatenated without tones, so the typed buffer matches
- * as a plain prefix. Fuzzy variants cover common Cantonese merges.
+ * Prefix lookup over a pre-sorted TSV (key, word, weight) kept as raw UTF-8
+ * bytes with an offset index, so memory cost is the file size plus one int
+ * per record. Exact matches outrank prefixes; ties prefer shorter words.
  */
-class JyutpingEngine(context: Context) {
+class PrefixEngine(
+    context: Context,
+    assetName: String,
+    private val fuzzy: Boolean = false,
+    private val maxKeyLength: Int = 0, // 0 = no limit
+) {
 
     private val bytes: ByteArray
     private val offsets: IntArray
 
     init {
-        bytes = context.assets.open("cantonese.tsv").readBytes()
-        var records = 0
-        for (b in bytes) if (b == '\n'.code.toByte()) records++
-        offsets = IntArray(records)
-        var record = 0
-        for (i in bytes.indices) {
-            if (bytes[i] == '\n'.code.toByte() && i + 1 < bytes.size) offsets[record++] = i + 1
+        bytes = context.assets.open(assetName).readBytes()
+        val starts = ArrayList<Int>()
+        var i = 0
+        while (i < bytes.size) {
+            if (i == 0 || bytes[i - 1] == '\n'.code.toByte()) {
+                if (maxKeyLength == 0 || keyLengthAt(i) <= maxKeyLength) starts.add(i)
+            }
+            i++
         }
+        offsets = starts.toIntArray()
     }
 
     fun candidates(input: String, picked: Map<String, Int>, limit: Int = 12): List<Candidate> {
         if (input.isEmpty()) return emptyList()
         val query = input.lowercase()
         val queries = linkedSetOf(query).apply {
-            if (query.startsWith("n")) add("l" + query.substring(1))
-            if (query.startsWith("l")) add("n" + query.substring(1))
-            if (query.startsWith("ng")) add(query.substring(2)) else add("ng$query")
+            if (fuzzy) {
+                if (query.startsWith("n")) add("l" + query.substring(1))
+                if (query.startsWith("l")) add("n" + query.substring(1))
+                if (query.startsWith("ng")) add(query.substring(2)) else add("ng$query")
+            }
         }
         val hits = HashMap<String, Hit>()
         for (q in queries) {
@@ -106,6 +113,12 @@ class JyutpingEngine(context: Context) {
             if (bytes[recordStart + j] != query[j]) return false
         }
         return true
+    }
+
+    private fun keyLengthAt(recordStart: Int): Int {
+        var end = recordStart
+        while (bytes[end] != '\t'.code.toByte() && end < bytes.size) end++
+        return end - recordStart
     }
 
     private fun parseWeight(from: Int, to: Int): Int {

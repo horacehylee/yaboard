@@ -1,7 +1,7 @@
 # YaBoard
 
-Personal Android keyboard. English QWERTY plus toneless Jyutping input for
-Traditional Chinese, dark-only theme, voice dictation panel.
+Personal Android keyboard. English QWERTY with autocomplete, Cangjie 3 and
+Quick (速成) for Traditional Chinese, Gboard-style dark UI, voice dictation panel.
 
 ## Install
 
@@ -9,20 +9,20 @@ Traditional Chinese, dark-only theme, voice dictation panel.
    `local.properties` or `ANDROID_HOME` must point at the SDK).
 2. Install `app/build/outputs/apk/debug/app-debug.apk`.
 3. Open YaBoard, tap "Enable keyboard", then "Grant microphone".
-4. Switch to YaBoard, tap `粵` on the bottom row to type Jyutping.
+4. Switch to YaBoard. The bottom-left pill cycles EN → 倉 (Cangjie 3) → 速 (Quick).
 
-## Cantonese typing
+## Cantonese typing (Cangjie 3 / Quick)
 
-Type romanization without tones, for example `neihou` shows 你好. Space picks
-the first candidate. `n`/`l` and `ng`/zero-initial merges are fuzzy-matched.
-Tapping a candidate commits it and boosts its future ranking (stored locally).
+Keys show Cangjie radicals with their letters. Space picks the first candidate;
+tapping a candidate commits it and boosts its future ranking (stored locally).
+Mode choice persists across restarts.
 
 ## Dictionary
 
-`scripts/gen-dict.ps1` rebuilds `app/src/main/assets/cantonese.tsv` from
-rime-cantonese plus `scripts/cantonese-extra.txt` hand-curated words. The
-engine memory-maps the file as raw bytes with an offset index, so RAM stays at
-roughly the file size.
+`scripts/gen-cjk-en.ps1` rebuilds the dictionaries: Cangjie 3 from the ibus
+table, Quick derived as first+last code letter with common chars hand-weighted,
+English from google-10000. The engine memory-maps each file as raw bytes with
+an offset index, so RAM stays at roughly the file sizes.
 
 ## Voice
 
