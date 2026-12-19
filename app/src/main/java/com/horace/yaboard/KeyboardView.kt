@@ -161,8 +161,17 @@ class KeyboardView(context: Context) : View(context) {
         val rightZone = if (cjkMode) stripHeight * 0.8f else micRect.width()
         val left = pad
         val right = width - pad - rightZone - gap
-        val cellW = (right - left) / candidates.size
-        candidates.forEachIndexed { i, cand ->
+        // Gboard rule: equal cells, evenly spaced dividers; a word that cannot
+        // fit its cell shrinks the row until the remaining words fit (down to
+        // one full-width, centered suggestion).
+        var count = candidates.size
+        while (count > 1) {
+            val cellW = (right - left) / count
+            if (candidates.take(count).all { candPaint.measureText(it.word) <= cellW - pad }) break
+            count--
+        }
+        val cellW = (right - left) / count
+        candidates.take(count).forEachIndexed { i, cand ->
             candRects.add(cand to RectF(left + cellW * i, top, left + cellW * (i + 1), bottom))
         }
     }

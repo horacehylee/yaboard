@@ -185,7 +185,15 @@ class ImeService : InputMethodService(), KeyboardListener {
     private fun refreshCandidates() {
         val query = buffer.toString().lowercase()
         candidates = when (mode) {
-            Mode.EN -> engine("english.tsv", typoTolerance = true).candidates(query, picked())
+            Mode.EN -> {
+                val list = engine("english.tsv", typoTolerance = true).candidates(query, picked())
+                val typed = displayWord(buffer.toString())
+                if (typed.isNotEmpty() && list.firstOrNull()?.word != typed) {
+                    listOf(Candidate(typed, 1e9)) + list.filter { !it.word.equals(typed, true) }
+                } else {
+                    list
+                }
+            }
             Mode.CANGJIE -> engine("cangjie3.tsv").candidates(query, picked())
             Mode.QUICK -> engine("quick3.tsv").candidates(query, picked())
         }
