@@ -21,7 +21,7 @@ data class Key(
     val hint: String = "",
 )
 
-data class Row(val keys: List<Key>, val offset: Float = 0f)
+data class Row(val keys: List<Key>)
 
 object Layouts {
 
@@ -36,7 +36,7 @@ object Layouts {
 
     fun letters(): List<Row> = listOf(
         Row("qwertyuiop".mapIndexed { i, c -> Key(c.toString(), KeyKind.CHAR, c.toString(), hint = "${(i + 1) % 10}") }),
-        Row("asdfghjkl".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }, offset = 0.5f),
+        Row("asdfghjkl".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
         Row(
             listOf(
                 Key("⇧", KeyKind.SHIFT, weight = 1.3f),
@@ -62,7 +62,7 @@ object Layouts {
 
     fun symbols(): List<Row> = listOf(
         Row("1234567890".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
-        Row("@#$%&-+()".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }, offset = 0.5f),
+        Row("@#$%&-+()".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
         Row(
             listOf(
                 Key("*", KeyKind.CHAR, "*", weight = 1.3f),

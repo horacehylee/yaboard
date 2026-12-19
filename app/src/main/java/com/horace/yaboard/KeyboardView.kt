@@ -123,14 +123,14 @@ class KeyboardView(context: Context) : View(context) {
         val width = width.toFloat()
         if (width <= 0) return
         val avail = width - pad * 2
-        val unit = avail / 10f
+        val unit = (avail - 9f * gap) / 10f
         for ((r, row) in rows.withIndex()) {
-            val rowWeight = row.keys.sumOf { it.weight.toDouble() }.toFloat()
-            val usable = avail - row.offset * unit - (row.keys.size - 1) * gap
-            var x = pad + row.offset * unit
+            var rowWidth = (row.keys.size - 1) * gap
+            for (key in row.keys) rowWidth += unit * key.weight
+            var x = pad + (avail - rowWidth) / 2f
             val y = pad + stripHeight + gap + r * (keyHeight + gap)
             for (key in row.keys) {
-                val w = usable * key.weight / rowWeight
+                val w = unit * key.weight
                 val hit = RectF(x, y, x + w, y + keyHeight)
                 keyRects.add(KeyRect(key, hit, hit))
                 x += w + gap
