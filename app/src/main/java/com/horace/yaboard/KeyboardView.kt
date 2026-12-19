@@ -224,7 +224,9 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawPaint(bgPaint)
+        // The composing row's area stays transparent so the app shows
+        // through behind the code pill, like Gboard.
+        canvas.drawRect(0f, contentTop(), width.toFloat(), height.toFloat(), bgPaint)
         drawComposeRow(canvas)
         drawStrip(canvas)
         drawKeys(canvas)
@@ -232,10 +234,18 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun drawComposeRow(canvas: Canvas) {
         if (!composingVisible || composingRow.isEmpty()) return
-        val baseline = pad + composeRowHeight * 0.72f
         val textWidth = composeRowPaint.measureText(composingRow)
-        canvas.drawText(composingRow, pad, baseline, composeRowPaint)
-        canvas.drawLine(pad, baseline + density * 2f, pad + textWidth, baseline + density * 2f, underlinePaint)
+        val pill = RectF(pad, pad, pad + textWidth + pad * 2f, pad + composeRowHeight)
+        canvas.drawRoundRect(pill, corner, corner, pillPaint)
+        val baseline = pill.centerY() - (composeRowPaint.descent() + composeRowPaint.ascent()) / 2f
+        canvas.drawText(composingRow, pill.centerX() - textWidth / 2f, baseline, composeRowPaint)
+        canvas.drawLine(
+            pill.centerX() - textWidth / 2f,
+            pill.bottom - density * 3f,
+            pill.centerX() + textWidth / 2f,
+            pill.bottom - density * 3f,
+            underlinePaint,
+        )
     }
 
     private fun drawStrip(canvas: Canvas) {
