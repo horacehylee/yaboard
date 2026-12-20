@@ -166,11 +166,11 @@ class KeyboardView(context: Context) : View(context) {
             val spaceIdx = row.keys.indexOfFirst { it.kind == KeyKind.SPACE }
             val widths = when {
                 spaceIdx >= 0 -> base.toMutableList().also { it[spaceIdx] += extra }
-                row.keys.first().kind != KeyKind.CHAR && row.keys.last().kind != KeyKind.CHAR ->
+                row.keys.last().kind == KeyKind.BACKSPACE ->
                     base.toMutableList().also { it[0] += extra / 2f; it[it.lastIndex] += extra / 2f }
                 else -> base // pure-char row: centered
             }
-            var x = pad + if (spaceIdx >= 0 || (row.keys.first().kind != KeyKind.CHAR && row.keys.last().kind != KeyKind.CHAR)) 0f else extra / 2f
+            var x = pad + if (spaceIdx >= 0 || row.keys.last().kind == KeyKind.BACKSPACE) 0f else extra / 2f
             val y = contentTop() + stripHeight + gap + r * (keyHeight + gap)
             for ((i, key) in row.keys.withIndex()) {
                 val w = widths[i]
