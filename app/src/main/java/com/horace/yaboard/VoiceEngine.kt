@@ -33,6 +33,7 @@ class VoiceEngine(
     private val onStatus: (String) -> Unit,
     private val onPartial: (String) -> Unit,
     private val onFinal: (String) -> Unit,
+    private val onStopped: () -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val running = AtomicBoolean(false)
@@ -88,6 +89,7 @@ class VoiceEngine(
                 }
                 audio?.release()
                 running.set(false)
+                onMainThread { onStopped() }
             }
         }.start()
     }
@@ -143,11 +145,13 @@ class VoiceEngine(
         val stream = recognizer.createStream()
         val pcm = ShortArray(1_600)
         val samples = FloatArray(pcm.size)
+        val silence = SilenceWatcher()
         try {
             while (!stopRequested.get() && id == recognitionId.get()) {
                 val count = audio.read(pcm, 0, pcm.size)
                 if (count <= 0) continue
                 for (index in 0 until count) samples[index] = pcm[index] / 32768f
+                if (silence.update(samples, count)) stopRequested.set(true)
                 stream.acceptWaveform(samples, 16_000)
                 while (recognizer.isReady(stream)) recognizer.decode(stream)
                 recognizer.getResult(stream).text.trim().takeIf { it.isNotEmpty() }?.let {
@@ -177,11 +181,13 @@ class VoiceEngine(
         val recognizer = OfflineRecognizer(null, offlineConfig())
         val pcm = ShortArray(1_600)
         val samples = FloatArray(pcm.size)
+        val silence = SilenceWatcher()
         try {
             while (!stopRequested.get() && id == recognitionId.get()) {
                 val count = audio.read(pcm, 0, pcm.size)
                 if (count <= 0) continue
                 for (index in 0 until count) samples[index] = pcm[index] / 32768f
+                if (silence.update(samples, count)) stopRequested.set(true)
                 synchronized(pendingLock) {
                     for (index in 0 until count) pending.add(samples[index])
                 }
@@ -236,4 +242,23 @@ class VoiceEngine(
     }
 
     private fun formatMb(bytes: Long): String = "%.1f".format(bytes / 1_048_576.0)
+
+    /** Simple VAD for FUTO-style hands-free stop after five seconds of silence. */
+    private class SilenceWatcher(
+        private val threshold: Float = 0.01f,
+        private val timeoutSeconds: Float = 5f,
+    ) {
+        private var silentSeconds = 0f
+
+        fun update(samples: FloatArray, count: Int): Boolean {
+            var squareSum = 0.0
+            for (index in 0 until count) {
+                val value = samples[index].toDouble()
+                squareSum += value * value
+            }
+            val rms = if (count == 0) 0.0 else kotlin.math.sqrt(squareSum / count)
+            if (rms >= threshold) silentSeconds = 0f else silentSeconds += count / 16_000f
+            return silentSeconds >= timeoutSeconds
+        }
+    }
 }

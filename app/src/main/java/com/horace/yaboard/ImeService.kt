@@ -299,6 +299,7 @@ class ImeService : InputMethodService(), KeyboardListener {
                 onStatus = { text -> keyboard?.setVoice(voiceActive, text) },
                 onPartial = ::voicePartial,
                 onFinal = ::voiceFinal,
+                onStopped = ::voiceStopped,
             )
         }
     }
@@ -317,6 +318,12 @@ class ImeService : InputMethodService(), KeyboardListener {
     private fun stopVoice() {
         voiceActive = false
         voiceEngine?.stop()
+        currentInputConnection?.finishComposingText()
+        keyboard?.setVoice(false, "")
+    }
+
+    private fun voiceStopped() {
+        voiceActive = false
         currentInputConnection?.finishComposingText()
         keyboard?.setVoice(false, "")
     }

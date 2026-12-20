@@ -30,4 +30,5 @@ The mic button runs sherpa-onnx locally. English uses the small streaming
 zipformer. Cangjie/Quick uses the Cantonese-first offline Wenet model, which also
 recognizes Mandarin. Output passes through a compact OpenCC phrase and character
 dictionary to stay Traditional. Models download on first use into app-private
-storage; YaBoard settings can start those downloads explicitly.
+storage; YaBoard settings can start those downloads explicitly. Five seconds of
+silence stops dictation automatically.
