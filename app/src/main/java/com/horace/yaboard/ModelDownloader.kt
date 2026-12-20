@@ -14,21 +14,35 @@ class ModelDownloader(private val context: Context) {
 
     fun isReady(mode: VoiceMode): Boolean {
         val model = VoiceModelRegistry.model(mode)
-        return model.requiredFiles.all {
+        val modelReady = model.requiredFiles.all {
             File(VoiceModelRegistry.directory(context, mode), it).length() > 0L
         }
+        val vadReady = VoiceModelRegistry.vadModel.requiredFiles.all {
+            File(VoiceModelRegistry.vadDirectory(context), it).length() > 0L
+        }
+        return modelReady && vadReady
     }
 
     fun download(mode: VoiceMode, progress: ProgressListener) {
         val model = VoiceModelRegistry.model(mode)
         val target = VoiceModelRegistry.directory(context, mode)
-        if (isReady(mode)) return
-        target.mkdirs()
-        model.requiredFiles.forEach { name ->
-            val source = model.sources.getValue(name)
-            downloadFile(source, File(target, name), progress)
+        val modelReady = model.requiredFiles.all { File(target, it).length() > 0L }
+        if (!modelReady) {
+            target.mkdirs()
+            model.requiredFiles.forEach { name ->
+                val source = model.sources.getValue(name)
+                downloadFile(source, File(target, name), progress)
+            }
         }
-        val missing = model.requiredFiles.filterNot { File(target, it).length() > 0L }
+        val vadDirectory = VoiceModelRegistry.vadDirectory(context)
+        vadDirectory.mkdirs()
+        VoiceModelRegistry.vadModel.requiredFiles.forEach { name ->
+            downloadFile(VoiceModelRegistry.vadModel.sources.getValue(name), File(vadDirectory, name), progress)
+        }
+        val missing = model.requiredFiles.filterNot { File(target, it).length() > 0L } +
+            VoiceModelRegistry.vadModel.requiredFiles.filterNot {
+                File(VoiceModelRegistry.vadDirectory(context), it).length() > 0L
+            }
         if (missing.isNotEmpty()) throw IllegalStateException("Model download incomplete: $missing")
     }
 

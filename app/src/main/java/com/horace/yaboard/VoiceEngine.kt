@@ -18,6 +18,9 @@ import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
+import com.k2fsa.sherpa.onnx.SileroVadModelConfig
+import com.k2fsa.sherpa.onnx.Vad
+import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -145,13 +148,15 @@ class VoiceEngine(
         val stream = recognizer.createStream()
         val pcm = ShortArray(1_600)
         val samples = FloatArray(pcm.size)
-        val silence = SilenceWatcher()
+        val speech = SpeechDetector(vad())
+        val silence = SilenceTimer(timeoutSeconds = 5f)
         try {
             while (!stopRequested.get() && id == recognitionId.get()) {
                 val count = audio.read(pcm, 0, pcm.size)
                 if (count <= 0) continue
                 for (index in 0 until count) samples[index] = pcm[index] / 32768f
-                if (silence.update(samples, count)) stopRequested.set(true)
+                val speaking = speech.isSpeech(samples, count)
+                if (silence.update(speaking, count)) stopRequested.set(true)
                 stream.acceptWaveform(samples, 16_000)
                 while (recognizer.isReady(stream)) recognizer.decode(stream)
                 recognizer.getResult(stream).text.trim().takeIf { it.isNotEmpty() }?.let {
@@ -171,6 +176,7 @@ class VoiceEngine(
         } finally {
             stream.release()
             recognizer.release()
+            speech.release()
         }
     }
 
@@ -181,23 +187,29 @@ class VoiceEngine(
         val recognizer = OfflineRecognizer(null, offlineConfig())
         val pcm = ShortArray(1_600)
         val samples = FloatArray(pcm.size)
-        val silence = SilenceWatcher()
-        val pause = SilenceWatcher(timeoutSeconds = 0.7f)
+        val speech = SpeechDetector(vad())
+        val silence = SilenceTimer(timeoutSeconds = 5f)
+        val pause = SilenceTimer(timeoutSeconds = 0.7f)
         try {
             while (!stopRequested.get() && id == recognitionId.get()) {
                 val count = audio.read(pcm, 0, pcm.size)
                 if (count <= 0) continue
                 for (index in 0 until count) samples[index] = pcm[index] / 32768f
-                if (silence.update(samples, count)) stopRequested.set(true)
+                val speaking = speech.isSpeech(samples, count)
+                if (silence.update(speaking, count)) stopRequested.set(true)
                 synchronized(pendingLock) {
                     for (index in 0 until count) pending.add(samples[index])
                 }
                 if (pending.size >= 16_000) decodePending(recognizer, live = true)
-                if (pause.update(samples, count)) decodePending(recognizer, live = false)
+                if (pause.update(speaking, count)) {
+                    pause.reset()
+                    decodePending(recognizer, live = false)
+                }
             }
             decodePending(recognizer, live = false)
         } finally {
             recognizer.release()
+            speech.release()
         }
     }
 
@@ -249,22 +261,64 @@ class VoiceEngine(
 
     private fun formatMb(bytes: Long): String = "%.1f".format(bytes / 1_048_576.0)
 
-    /** Simple VAD for FUTO-style hands-free stop after five seconds of silence. */
-    private class SilenceWatcher(
-        private val threshold: Float = 0.01f,
+    /** Silero VAD classifies speech; RMS alone mistakes background noise for speech. */
+    private fun vad(): Vad {
+        val path = "${VoiceModelRegistry.vadDirectory(context).path}/silero_vad.onnx"
+        return Vad(
+            null,
+            VadModelConfig().apply {
+                sileroVadModelConfig = SileroVadModelConfig(
+                    model = path,
+                    threshold = 0.55f,
+                    minSilenceDuration = 0.5f,
+                    minSpeechDuration = 0.25f,
+                    windowSize = 512,
+                )
+                sampleRate = 16_000
+                numThreads = 1
+                provider = "cpu"
+            },
+        )
+    }
+
+    /** Feeds sequential 512-sample Silero windows and reports whether any frame was speech. */
+    private class SpeechDetector(private val vad: Vad) {
+        private val window = FloatArray(512)
+        private var buffered = 0
+
+        fun isSpeech(samples: FloatArray, count: Int): Boolean {
+            var speaking = false
+            var source = 0
+            while (source < count) {
+                val copied = minOf(window.size - buffered, count - source)
+                System.arraycopy(samples, source, window, buffered, copied)
+                buffered += copied
+                source += copied
+                if (buffered == window.size) {
+                    speaking = speaking || vad.compute(window) >= 0.55f
+                    buffered = 0
+                }
+            }
+            return speaking
+        }
+
+        fun release() {
+            vad.release()
+        }
+    }
+
+    private class SilenceTimer(
         private val timeoutSeconds: Float = 5f,
     ) {
         private var silentSeconds = 0f
 
-        fun update(samples: FloatArray, count: Int): Boolean {
-            var squareSum = 0.0
-            for (index in 0 until count) {
-                val value = samples[index].toDouble()
-                squareSum += value * value
-            }
-            val rms = if (count == 0) 0.0 else kotlin.math.sqrt(squareSum / count)
-            if (rms >= threshold) silentSeconds = 0f else silentSeconds += count / 16_000f
+        fun update(speaking: Boolean, count: Int): Boolean {
+            if (speaking) silentSeconds = 0f else silentSeconds += count / 16_000f
             return silentSeconds >= timeoutSeconds
+        }
+
+        fun reset() {
+            silentSeconds = 0f
         }
     }
 }

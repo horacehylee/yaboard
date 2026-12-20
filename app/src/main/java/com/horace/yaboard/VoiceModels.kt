@@ -13,6 +13,14 @@ data class VoiceModel(
 
 /** Small, CPU-only sherpa-onnx models. Download happens on first use. */
 object VoiceModelRegistry {
+    val vadModel = VoiceModel(
+        directoryName = "silero-vad",
+        requiredFiles = listOf("silero_vad.onnx"),
+        sources = mapOf(
+            "silero_vad.onnx" to "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+        ),
+    )
+
     fun model(mode: VoiceMode): VoiceModel = when (mode) {
         VoiceMode.CANTONESE -> VoiceModel(
             directoryName = "wenetspeech-yue-u2pp-int8",
@@ -41,4 +49,7 @@ object VoiceModelRegistry {
 
     fun directory(context: Context, mode: VoiceMode): File =
         File(context.filesDir, "voice/${model(mode).directoryName}")
+
+    fun vadDirectory(context: Context): File =
+        File(context.filesDir, "voice/${vadModel.directoryName}")
 }
