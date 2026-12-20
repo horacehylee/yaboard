@@ -20,7 +20,6 @@ interface KeyboardListener {
     fun onCandidate(word: String)
     fun onSymbolsToggle()
     fun onToolbar(action: ToolbarAction)
-    fun onSwitchIme()
 }
 
 class KeyboardView(context: Context) : View(context) {
@@ -313,11 +312,11 @@ class KeyboardView(context: Context) : View(context) {
                     keyPaint.textSize = keyHeight * 0.30f
                     canvas.drawText(modeLabel, pill.centerX(), pill.centerY() - (keyPaint.descent() + keyPaint.ascent()) / 2, keyPaint)
                 }
-                KeyKind.MODE, KeyKind.SYMBOLS_TOGGLE -> {
+                KeyKind.SYMBOLS_TOGGLE -> {
                     val pill = RectF(kr.draw.left + pad, kr.draw.top + pad, kr.draw.right - pad, kr.draw.bottom - pad)
                     if (pressed) canvas.drawRoundRect(pill, corner, corner, pressedPaint) else canvas.drawRoundRect(pill, corner, corner, pillPaint)
                     keyPaint.textSize = keyHeight * 0.32f
-                    val label = if (key.kind == KeyKind.MODE) modeLabel else if (symbolsOn) "ABC" else "123"
+                    val label = if (symbolsOn) "ABC" else "123"
                     canvas.drawText(label, pill.centerX(), pill.centerY() - (keyPaint.descent() + keyPaint.ascent()) / 2, keyPaint)
                 }
                 KeyKind.ENTER -> {
@@ -326,7 +325,7 @@ class KeyboardView(context: Context) : View(context) {
                     enterPaint.textAlign = Paint.Align.CENTER
                     canvas.drawText(enterIcon.glyph, pill.centerX(), pill.centerY() - (enterPaint.descent() + enterPaint.ascent()) / 2, enterPaint)
                 }
-                KeyKind.SHIFT, KeyKind.BACKSPACE, KeyKind.GLOBE -> {
+                KeyKind.SHIFT, KeyKind.BACKSPACE, KeyKind.LANG -> {
                     if (pressed) canvas.drawRoundRect(kr.draw, corner, corner, pressedPaint)
                     val paint = if (key.kind == KeyKind.SHIFT && shift) iconPaint.apply { color = C_ACCENT_TEXT } else iconPaint
                     paint.textSize = keyHeight * 0.46f
@@ -362,8 +361,7 @@ class KeyboardView(context: Context) : View(context) {
         hitKey(x, y)?.let { kr ->
             when (kr.key.kind) {
                 KeyKind.SHIFT -> listener?.onShift()
-                KeyKind.MODE -> listener?.onMode()
-                KeyKind.GLOBE -> listener?.onSwitchIme()
+                KeyKind.LANG -> listener?.onMode()
                 KeyKind.ENTER -> listener?.onEnter()
                 KeyKind.SYMBOLS_TOGGLE -> listener?.onSymbolsToggle()
                 else -> pointerKey[id] = kr

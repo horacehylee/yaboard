@@ -205,11 +205,6 @@ class ImeService : InputMethodService(), KeyboardListener {
         }
     }
 
-    override fun onSwitchIme() {
-        val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-        imm.showInputMethodPicker()
-    }
-
     private fun refreshCandidates() {
         val query = buffer.toString().lowercase()
         candidates = when {

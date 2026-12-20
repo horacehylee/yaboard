@@ -1,6 +1,6 @@
 package com.horace.yaboard
 
-enum class KeyKind { CHAR, SHIFT, BACKSPACE, MODE, GLOBE, SPACE, ENTER, SYMBOLS_TOGGLE }
+enum class KeyKind { CHAR, SHIFT, BACKSPACE, LANG, SPACE, ENTER, SYMBOLS_TOGGLE }
 
 enum class EnterIcon(val glyph: String) {
     ENTER("⏎"),
@@ -49,10 +49,9 @@ object Layouts {
         ),
         Row(
             listOf(
-                Key("EN", KeyKind.MODE, weight = 1.1f),
                 Key("123", KeyKind.SYMBOLS_TOGGLE, weight = 1.1f),
                 Key(",", KeyKind.CHAR, ",", weight = 0.9f),
-                Key("🌐", KeyKind.GLOBE, weight = 0.9f),
+                Key("🌐", KeyKind.LANG, weight = 0.9f),
                 Key("EN", KeyKind.SPACE, weight = 3.2f),
                 Key(".", KeyKind.CHAR, ".", weight = 0.9f),
                 Key("⏎", KeyKind.ENTER, weight = 1.5f),
@@ -62,24 +61,25 @@ object Layouts {
 
     fun symbols(): List<Row> = listOf(
         Row("1234567890".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
-        Row("@#$%&-+()".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
+        Row("@#\$_&-+()/".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
         Row(
             listOf(
-                Key("*", KeyKind.CHAR, "*", weight = 1.3f),
-                Key("\"", KeyKind.CHAR, "\""), Key("'", KeyKind.CHAR, "'"),
-                Key(":", KeyKind.CHAR, ":"), Key(";", KeyKind.CHAR, ";"),
-                Key("!", KeyKind.CHAR, "!"), Key("?", KeyKind.CHAR, "?"),
+                Key("=\\<", KeyKind.CHAR, "=", weight = 1.3f),
+                Key("*", KeyKind.CHAR, "*"), Key("\"", KeyKind.CHAR, "\""),
+                Key("'", KeyKind.CHAR, "'"), Key(":", KeyKind.CHAR, ":"),
+                Key(";", KeyKind.CHAR, ";"), Key("!", KeyKind.CHAR, "!"),
+                Key("?", KeyKind.CHAR, "?"),
                 Key("⌫", KeyKind.BACKSPACE, weight = 1.3f),
             ),
         ),
         Row(
             listOf(
-                Key("ABC", KeyKind.SYMBOLS_TOGGLE, weight = 1.3f),
-                Key(",", KeyKind.CHAR, ",", weight = 1f),
-                Key("_", KeyKind.CHAR, "_", weight = 1f),
-                Key("space", KeyKind.SPACE, weight = 3.6f),
-                Key(".", KeyKind.CHAR, ".", weight = 1f),
-                Key("⏎", KeyKind.ENTER, weight = 1.6f),
+                Key("ABC", KeyKind.SYMBOLS_TOGGLE, weight = 1.1f),
+                Key(",", KeyKind.CHAR, ",", weight = 0.9f),
+                Key("🌐", KeyKind.LANG, weight = 0.9f),
+                Key("space", KeyKind.SPACE, weight = 3.2f),
+                Key(".", KeyKind.CHAR, ".", weight = 0.9f),
+                Key("⏎", KeyKind.ENTER, weight = 1.5f),
             ),
         ),
     )
