@@ -339,6 +339,14 @@ class ImeService : InputMethodService(), KeyboardListener {
         if (cleaned.isEmpty()) return
         currentInputConnection?.setComposingText(cleaned, 1)
         currentInputConnection?.finishComposingText()
+        // English dictation streams one final per pause; keep the words apart.
+        if (!mode.cjk && !fieldEndsWithWhitespace()) currentInputConnection?.commitText(" ", 1)
         keyboard?.setVoice(voiceActive, cleaned)
+    }
+
+    /** Empty field or trailing whitespace already separates the next dictation run. */
+    private fun fieldEndsWithWhitespace(): Boolean {
+        val before = currentInputConnection?.getTextBeforeCursor(1, 0)?.toString() ?: ""
+        return before.isEmpty() || before.last().isWhitespace()
     }
 }

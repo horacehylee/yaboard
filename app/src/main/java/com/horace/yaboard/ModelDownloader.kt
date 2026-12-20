@@ -44,6 +44,8 @@ class ModelDownloader(private val context: Context) {
                 File(VoiceModelRegistry.vadDirectory(context), it).length() > 0L
             }
         if (missing.isNotEmpty()) throw IllegalStateException("Model download incomplete: $missing")
+        // The 2023-02-17 English model was replaced by the 2023-06-26 model; drop the stale files.
+        File(context.filesDir, "voice/streaming-zipformer-en-20m").deleteRecursively()
     }
 
     private fun downloadFile(

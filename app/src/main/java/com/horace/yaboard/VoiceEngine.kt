@@ -134,9 +134,9 @@ class VoiceEngine(
             featConfig = FeatureConfig(sampleRate = 16_000, featureDim = 80)
             modelConfig = OnlineModelConfig().apply {
                 transducer = OnlineTransducerModelConfig(
-                    encoder = "$directory/encoder-epoch-99-avg-1.int8.onnx",
-                    decoder = "$directory/decoder-epoch-99-avg-1.int8.onnx",
-                    joiner = "$directory/joiner-epoch-99-avg-1.int8.onnx",
+                    encoder = "$directory/encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
+                    decoder = "$directory/decoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
+                    joiner = "$directory/joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
                 )
                 tokens = "$directory/tokens.txt"
                 numThreads = 2
