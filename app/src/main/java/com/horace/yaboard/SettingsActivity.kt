@@ -32,6 +32,19 @@ class SettingsActivity : Activity() {
         }
 
         val voiceStatus = TextView(this).apply { setPadding(0, pad, 0, pad) }
+        val voicePrefs = getSharedPreferences("yaboard", MODE_PRIVATE)
+        val cleanupButton = Button(this).apply {
+            text = "Voice cleanup: ${VoiceCleanup.mode(voicePrefs).label}"
+            setOnClickListener {
+                val next = when (VoiceCleanup.mode(voicePrefs)) {
+                    VoiceCleanupMode.OFF -> VoiceCleanupMode.CONSERVATIVE
+                    VoiceCleanupMode.CONSERVATIVE -> VoiceCleanupMode.AGGRESSIVE
+                    VoiceCleanupMode.AGGRESSIVE -> VoiceCleanupMode.OFF
+                }
+                voicePrefs.edit().putString("voice_cleanup", next.stored).apply()
+                text = "Voice cleanup: ${next.label}"
+            }
+        }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -48,6 +61,7 @@ class SettingsActivity : Activity() {
             addView(action("Download English voice model") {
                 downloadVoice(VoiceMode.ENGLISH, voiceStatus)
             })
+            addView(cleanupButton)
             addView(action("Switch keyboard") {
                 (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
             })

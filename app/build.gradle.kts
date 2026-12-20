@@ -37,5 +37,6 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation(files("libs/sherpa-onnx-2.0.4.aar"))
 }

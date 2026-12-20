@@ -182,6 +182,7 @@ class VoiceEngine(
         val pcm = ShortArray(1_600)
         val samples = FloatArray(pcm.size)
         val silence = SilenceWatcher()
+        val pause = SilenceWatcher(timeoutSeconds = 0.7f)
         try {
             while (!stopRequested.get() && id == recognitionId.get()) {
                 val count = audio.read(pcm, 0, pcm.size)
@@ -192,6 +193,7 @@ class VoiceEngine(
                     for (index in 0 until count) pending.add(samples[index])
                 }
                 if (pending.size >= 16_000) decodePending(recognizer, live = true)
+                if (pause.update(samples, count)) decodePending(recognizer, live = false)
             }
             decodePending(recognizer, live = false)
         } finally {
@@ -199,14 +201,15 @@ class VoiceEngine(
         }
     }
 
+    /** Live decoding preserves the growing utterance; a pause consumes it. */
     private fun decodePending(recognizer: OfflineRecognizer, live: Boolean) {
         val chunk = synchronized(pendingLock) {
             FloatArray(pending.size).also { result ->
                 for (index in pending.indices) result[index] = pending[index]
-                pending.clear()
             }
         }
         if (chunk.isEmpty()) return
+        if (!live) synchronized(pendingLock) { pending.clear() }
         val stream = recognizer.createStream()
         try {
             stream.acceptWaveform(chunk, 16_000)
@@ -214,8 +217,11 @@ class VoiceEngine(
             val text = recognizer.getResult(stream).text.trim().takeIf { it.isNotEmpty() } ?: return
             val converted = TraditionalChinese.get(context).convert(text)
             onMainThread {
-                onPartial(converted)
-                onFinal(converted)
+                if (live) {
+                    onPartial(converted)
+                } else {
+                    onFinal(converted)
+                }
             }
         } finally {
             stream.release()

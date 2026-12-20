@@ -335,9 +335,10 @@ class ImeService : InputMethodService(), KeyboardListener {
     }
 
     private fun voiceFinal(text: String) {
-        if (text.isEmpty()) return
-        currentInputConnection?.setComposingText(text, 1)
+        val cleaned = VoiceCleanup.clean(text, VoiceCleanup.mode(prefs), mode.cjk)
+        if (cleaned.isEmpty()) return
+        currentInputConnection?.setComposingText(cleaned, 1)
         currentInputConnection?.finishComposingText()
-        keyboard?.setVoice(voiceActive, text)
+        keyboard?.setVoice(voiceActive, cleaned)
     }
 }
