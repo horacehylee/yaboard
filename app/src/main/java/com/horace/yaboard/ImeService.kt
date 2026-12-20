@@ -2,6 +2,10 @@ package com.horace.yaboard
 
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -26,7 +30,9 @@ class ImeService : InputMethodService(), KeyboardListener {
     private var lastCommitted = ""
 
     private var keyboard: KeyboardView? = null
-    private var voicePanel: VoicePanel? = null
+    private var voiceRecognizer: SpeechRecognizer? = null
+    private var voiceActive = false
+    private var voiceFallbackToDefaultLanguage = false
     private val engines = HashMap<String, PrefixEngine>()
 
     private val prefs by lazy { getSharedPreferences("yaboard", MODE_PRIVATE) }
@@ -196,7 +202,8 @@ class ImeService : InputMethodService(), KeyboardListener {
 
     override fun onToolbar(action: ToolbarAction) {
         when (action) {
-            ToolbarAction.MIC -> showVoice()
+            ToolbarAction.MIC -> if (voiceActive) stopVoice() else startVoice()
+            ToolbarAction.BACK -> stopVoice()
             ToolbarAction.SETTINGS -> startActivity(
                 Intent(this, SettingsActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -277,27 +284,88 @@ class ImeService : InputMethodService(), KeyboardListener {
         if (shift) shift = false
     }
 
-    private fun showVoice() {
-        val root = keyboard?.parent as? FrameLayout ?: return
-        if (voicePanel == null) {
-            voicePanel = VoicePanel(
-                this,
-                onFinish = { text ->
-                    currentInputConnection?.commitText(text, 1)
-                    hideVoice()
-                },
-                onCancel = { hideVoice() },
-            ).also {
-                root.addView(it, FrameLayout.LayoutParams(-1, -2))
-                it.visibility = View.GONE
-            }
-        }
-        keyboard?.visibility = View.GONE
-        voicePanel?.visibility = View.VISIBLE
+    // Gboard-style continuous dictation: the keyboard stays visible, words
+    // stream into the field as partial results, and the mic button toggles.
+    private fun startVoice() {
+        if (voiceActive) return
+        val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+        recognizer.setRecognitionListener(voiceListener)
+        voiceRecognizer = recognizer
+        voiceActive = true
+        keyboard?.setVoice(true, "Listening…")
+        startListening()
     }
 
-    private fun hideVoice() {
-        voicePanel?.visibility = View.GONE
-        keyboard?.visibility = View.VISIBLE
+    private fun startListening() {
+        voiceRecognizer?.startListening(
+            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                if (!voiceFallbackToDefaultLanguage) {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "yue-Hant-HK")
+                }
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            },
+        )
+    }
+
+    private fun stopVoice() {
+        voiceRecognizer?.stopListening()
+        voiceRecognizer?.destroy()
+        voiceRecognizer = null
+        voiceActive = false
+        currentInputConnection?.finishComposingText()
+        keyboard?.setVoice(false, "")
+    }
+
+    private fun voicePartial(text: String) {
+        currentInputConnection?.setComposingText(text, 1)
+        keyboard?.setVoice(true, text)
+    }
+
+    private fun voiceFinal(text: String) {
+        currentInputConnection?.setComposingText(text, 1)
+        currentInputConnection?.finishComposingText()
+    }
+
+    private val voiceListener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {
+            keyboard?.setVoice(true, "Listening…")
+        }
+
+        override fun onBeginningOfSpeech() = Unit
+        override fun onRmsChanged(rmsdB: Float) = Unit
+        override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull()
+                ?.let { voicePartial(it) }
+        }
+
+        override fun onEndOfSpeech() = Unit
+
+        override fun onError(error: Int) {
+            if (!voiceActive) return
+            // Language packs (Cantonese, some emulator images) may be missing:
+            // retry once with the device default language, else keep the bar
+            // alive with the error so the user can stop via the mic button.
+            if (!voiceFallbackToDefaultLanguage) {
+                voiceFallbackToDefaultLanguage = true
+                startListening()
+            } else {
+                keyboard?.setVoice(true, "Error $error")
+            }
+        }
+
+        override fun onResults(results: Bundle?) {
+            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+            if (text.isNullOrEmpty()) return
+            voiceFinal(text)
+            if (voiceActive) startListening()
+        }
+
+        override fun onEvent(eventType: Int, params: Bundle?) = Unit
     }
 }

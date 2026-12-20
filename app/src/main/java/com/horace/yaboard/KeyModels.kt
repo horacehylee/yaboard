@@ -9,9 +9,7 @@ enum class EnterIcon(val glyph: String) {
     GO("→"),
 }
 
-enum class ToolbarAction { GRID, EMOJI, CLIPBOARD, SETTINGS, MIC }
-
-enum class BottomAction { HIDE, SWITCH_IME }
+enum class ToolbarAction { GRID, EMOJI, CLIPBOARD, SETTINGS, MIC, BACK }
 
 data class Key(
     val label: String,

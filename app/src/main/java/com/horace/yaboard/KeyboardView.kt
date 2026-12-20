@@ -39,6 +39,9 @@ class KeyboardView(context: Context) : View(context) {
     private val toolbarRects = ArrayList<Pair<ToolbarAction, RectF>>()
     private val pointerKey = HashMap<Int, KeyRect>()
     private val pointerCand = HashMap<Int, Candidate>()
+    private var voiceActive = false
+    private var voiceStatus = ""
+    private val voiceBackRect = RectF()
     private val density = resources.displayMetrics.density
     private var composingRow = ""
     private var composingVisible = false
@@ -138,6 +141,13 @@ class KeyboardView(context: Context) : View(context) {
     fun setSymbols(on: Boolean) {
         symbolsOn = on
         layoutKeys()
+        invalidate()
+    }
+
+    // Voice mode: strip turns into the Gboard voice bar, keyboard stays usable.
+    fun setVoice(active: Boolean, status: String) {
+        voiceActive = active
+        voiceStatus = status
         invalidate()
     }
 
@@ -249,6 +259,10 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun drawStrip(canvas: Canvas) {
         val midY = contentTop() + stripHeight / 2
+        if (voiceActive) {
+            drawVoiceStrip(canvas)
+            return
+        }
         if (candidates.isEmpty()) {
             if (toolbarRects.isEmpty()) layoutToolbar()
             val glyphs = mapOf(
@@ -277,6 +291,36 @@ class KeyboardView(context: Context) : View(context) {
                 canvas.drawText("🎙", micRect.centerX(), midY + iconPaint.textSize / 3, iconPaint)
             }
         }
+    }
+
+    // Gboard-style voice bar: back arrow, live status, active mic pill.
+    private fun drawVoiceStrip(canvas: Canvas) {
+        val midY = contentTop() + stripHeight / 2
+        voiceBackRect.set(pad, contentTop(), pad + stripHeight, contentTop() + stripHeight)
+        iconPaint.textSize = stripHeight * 0.5f
+        canvas.drawText("←", voiceBackRect.centerX(), midY + iconPaint.textSize / 3, iconPaint)
+        val statusX = (voiceBackRect.right + micRect.left) / 2f
+        canvas.drawText(voiceStatus, statusX, midY + candPaint.textSize / 3, candPaint)
+        val pill = RectF(micRect.left + gap, micRect.top + gap, micRect.right - gap, micRect.bottom - gap)
+        canvas.drawRoundRect(pill, pill.height() / 2f, pill.height() / 2f, accentPaint)
+        enterPaint.textSize = stripHeight * 0.44f
+        canvas.drawText("🎙", pill.centerX(), midY + enterPaint.textSize / 3, enterPaint)
+        iconPaint.textSize = stripHeight * 0.46f
+    }
+
+    private fun pressVoice(event: MotionEvent): Boolean {
+        if (!voiceActive) return false
+        val x = event.getX(event.actionIndex)
+        val y = event.getY(event.actionIndex)
+        if (voiceBackRect.contains(x, y)) {
+            listener?.onToolbar(ToolbarAction.BACK)
+            return true
+        }
+        if (micRect.contains(x, y)) {
+            listener?.onToolbar(ToolbarAction.MIC)
+            return true
+        }
+        return false
     }
 
     private fun drawKeys(canvas: Canvas) {
@@ -345,6 +389,7 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (voiceActive && event.actionMasked == MotionEvent.ACTION_DOWN && pressVoice(event)) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> press(event)
             MotionEvent.ACTION_MOVE -> drag(event)
