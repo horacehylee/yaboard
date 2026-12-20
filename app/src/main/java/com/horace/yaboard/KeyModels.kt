@@ -61,7 +61,7 @@ object Layouts {
 
     fun symbols(): List<Row> = listOf(
         Row("1234567890".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
-        Row("@#\$_&-+()/".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
+        Row("@#$%&-+()".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
         Row(
             listOf(
                 Key("=\\<", KeyKind.CHAR, "=", weight = 1.3f),
