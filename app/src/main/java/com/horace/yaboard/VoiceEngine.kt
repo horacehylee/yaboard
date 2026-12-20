@@ -160,18 +160,18 @@ class VoiceEngine(
                 stream.acceptWaveform(samples, 16_000)
                 while (recognizer.isReady(stream)) recognizer.decode(stream)
                 recognizer.getResult(stream).text.trim().takeIf { it.isNotEmpty() }?.let {
-                    onMainThread { onPartial(TraditionalChinese.get(context).convert(it)) }
+                    onMainThread { onPartial(normalizeRecognition(it)) }
                 }
                 if (recognizer.isEndpoint(stream)) {
                     val sentence = recognizer.getResult(stream).text.trim()
                     recognizer.reset(stream)
-                    if (sentence.isNotEmpty()) onMainThread { onFinal(TraditionalChinese.get(context).convert(sentence)) }
+                    if (sentence.isNotEmpty()) onMainThread { onFinal(normalizeRecognition(sentence)) }
                 }
             }
             stream.inputFinished()
             while (recognizer.isReady(stream)) recognizer.decode(stream)
             recognizer.getResult(stream).text.trim().takeIf { it.isNotEmpty() }?.let {
-                onMainThread { onFinal(TraditionalChinese.get(context).convert(it)) }
+                onMainThread { onFinal(normalizeRecognition(it)) }
             }
         } finally {
             stream.release()
@@ -252,6 +252,11 @@ class VoiceEngine(
             }
         }
     }
+
+    /** Streaming English emits uppercase text; Cantonese needs simplified-to-traditional conversion. */
+    private fun normalizeRecognition(text: String): String =
+        if (mode == VoiceMode.ENGLISH) EnglishCasing.apply(text)
+        else TraditionalChinese.get(context).convert(text)
 
     private fun report(message: String) = onMainThread { onStatus(message) }
 
