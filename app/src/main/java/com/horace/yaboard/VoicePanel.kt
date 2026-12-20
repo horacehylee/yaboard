@@ -27,6 +27,7 @@ class VoicePanel(
     private val status = TextView(context)
     private var recognizer: SpeechRecognizer? = null
     private var lastFinal = ""
+    private var fallbackToDefaultLanguage = false
 
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
@@ -46,7 +47,14 @@ class VoicePanel(
         override fun onEndOfSpeech() = Unit
 
         override fun onError(error: Int) {
-            status.text = describe(error)
+            if (!fallbackToDefaultLanguage) {
+                // Cantonese may be unsupported on this device's speech
+                // service (emulators): retry once with the device default.
+                fallbackToDefaultLanguage = true
+                listen()
+            } else {
+                status.text = describe(error)
+            }
         }
 
         override fun onResults(results: Bundle?) {
@@ -107,8 +115,10 @@ class VoicePanel(
         recognizer?.startListening(
             Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "yue-Hant-HK")
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                if (!fallbackToDefaultLanguage) {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "yue-Hant-HK")
+                }
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)`r`n                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             },
         )
