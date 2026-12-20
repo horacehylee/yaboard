@@ -2,10 +2,6 @@ package com.horace.yaboard
 
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
-import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -30,9 +26,8 @@ class ImeService : InputMethodService(), KeyboardListener {
     private var lastCommitted = ""
 
     private var keyboard: KeyboardView? = null
-    private var voiceRecognizer: SpeechRecognizer? = null
+    private var voiceEngine: VoiceEngine? = null
     private var voiceActive = false
-    private var voiceFallbackToDefaultLanguage = false
     private val engines = HashMap<String, PrefixEngine>()
 
     private val prefs by lazy { getSharedPreferences("yaboard", MODE_PRIVATE) }
@@ -42,6 +37,7 @@ class ImeService : InputMethodService(), KeyboardListener {
         mode = prefs.getString("mode", null)?.let { saved ->
             Mode.entries.firstOrNull { it.persist == saved }
         } ?: Mode.EN
+        syncVoiceEngine()
     }
 
     override fun onCreateInputView(): View {
@@ -60,6 +56,12 @@ class ImeService : InputMethodService(), KeyboardListener {
         window?.window?.decorView?.setBackgroundColor(0)
         keyboard?.setMode(mode.label, mode.cjk)
         return root
+    }
+
+    override fun onDestroy() {
+        voiceEngine?.release()
+        voiceEngine = null
+        super.onDestroy()
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
@@ -126,6 +128,7 @@ class ImeService : InputMethodService(), KeyboardListener {
     }
 
     override fun onMode() {
+        if (voiceActive) stopVoice()
         mode = when (mode) {
             Mode.EN -> Mode.CANGJIE
             Mode.CANGJIE -> Mode.QUICK
@@ -135,6 +138,7 @@ class ImeService : InputMethodService(), KeyboardListener {
         lastCommitted = ""
         clearBuffer()
         keyboard?.setMode(mode.label, mode.cjk)
+        syncVoiceEngine()
     }
 
     override fun onSpace() {
@@ -284,88 +288,49 @@ class ImeService : InputMethodService(), KeyboardListener {
         if (shift) shift = false
     }
 
-    // Gboard-style continuous dictation: the keyboard stays visible, words
-    // stream into the field as partial results, and the mic button toggles.
-    private fun startVoice() {
-        if (voiceActive) return
-        val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-        recognizer.setRecognitionListener(voiceListener)
-        voiceRecognizer = recognizer
-        voiceActive = true
-        keyboard?.setVoice(true, "Listening…")
-        startListening()
+    // The selected typing mode chooses the offline ASR model automatically.
+    private fun syncVoiceEngine() {
+        val target = if (mode == Mode.EN) VoiceMode.ENGLISH else VoiceMode.CANTONESE
+        if (voiceEngine?.mode != target) {
+            voiceEngine?.release()
+            voiceEngine = VoiceEngine(
+                this,
+                target,
+                onStatus = { text -> keyboard?.setVoice(voiceActive, text) },
+                onPartial = ::voicePartial,
+                onFinal = ::voiceFinal,
+            )
+        }
     }
 
-    private fun startListening() {
-        voiceRecognizer?.startListening(
-            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                if (!voiceFallbackToDefaultLanguage) {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "yue-Hant-HK")
-                }
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            },
-        )
+    // Gboard-style continuous dictation: keyboard stays visible, live text goes
+    // into the field, and the active mic button stops recognition.
+    private fun startVoice() {
+        if (voiceActive) return
+        val engine = voiceEngine ?: return
+        keyboard?.setVoice(true, "Checking voice model…")
+        if (!engine.ensureModel()) return
+        voiceActive = true
+        engine.start()
     }
 
     private fun stopVoice() {
-        voiceRecognizer?.stopListening()
-        voiceRecognizer?.destroy()
-        voiceRecognizer = null
         voiceActive = false
+        voiceEngine?.stop()
         currentInputConnection?.finishComposingText()
         keyboard?.setVoice(false, "")
     }
 
     private fun voicePartial(text: String) {
+        if (!voiceActive) return
         currentInputConnection?.setComposingText(text, 1)
         keyboard?.setVoice(true, text)
     }
 
     private fun voiceFinal(text: String) {
+        if (text.isEmpty()) return
         currentInputConnection?.setComposingText(text, 1)
         currentInputConnection?.finishComposingText()
-    }
-
-    private val voiceListener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) {
-            keyboard?.setVoice(true, "Listening…")
-        }
-
-        override fun onBeginningOfSpeech() = Unit
-        override fun onRmsChanged(rmsdB: Float) = Unit
-        override fun onBufferReceived(buffer: ByteArray?) = Unit
-
-        override fun onPartialResults(partialResults: Bundle?) {
-            partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull()
-                ?.let { voicePartial(it) }
-        }
-
-        override fun onEndOfSpeech() = Unit
-
-        override fun onError(error: Int) {
-            if (!voiceActive) return
-            // Language packs (Cantonese, some emulator images) may be missing:
-            // retry once with the device default language, else keep the bar
-            // alive with the error so the user can stop via the mic button.
-            if (!voiceFallbackToDefaultLanguage) {
-                voiceFallbackToDefaultLanguage = true
-                startListening()
-            } else {
-                keyboard?.setVoice(true, "Error $error")
-            }
-        }
-
-        override fun onResults(results: Bundle?) {
-            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-            if (text.isNullOrEmpty()) return
-            voiceFinal(text)
-            if (voiceActive) startListening()
-        }
-
-        override fun onEvent(eventType: Int, params: Bundle?) = Unit
+        keyboard?.setVoice(voiceActive, text)
     }
 }

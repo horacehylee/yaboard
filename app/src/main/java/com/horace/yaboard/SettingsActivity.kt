@@ -9,6 +9,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 
 class SettingsActivity : Activity() {
 
@@ -30,6 +31,8 @@ class SettingsActivity : Activity() {
             """.trimIndent()
         }
 
+        val voiceStatus = TextView(this).apply { setPadding(0, pad, 0, pad) }
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
@@ -39,11 +42,44 @@ class SettingsActivity : Activity() {
             addView(action("Grant microphone") {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             })
+            addView(action("Download Cantonese voice model") {
+                downloadVoice(VoiceMode.CANTONESE, voiceStatus)
+            })
+            addView(action("Download English voice model") {
+                downloadVoice(VoiceMode.ENGLISH, voiceStatus)
+            })
             addView(action("Switch keyboard") {
                 (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
             })
+            addView(voiceStatus)
         }
         setContentView(root)
+    }
+
+    private fun downloadVoice(mode: VoiceMode, status: TextView) {
+        val downloader = ModelDownloader(this)
+        if (downloader.isReady(mode)) {
+            status.text = "Model already downloaded."
+            return
+        }
+        status.text = "Downloading ${if (mode == VoiceMode.CANTONESE) "Cantonese" else "English"} model…"
+        Thread {
+            try {
+                downloader.download(mode) { done, total ->
+                    if (total > 0) {
+                        runOnUiThread {
+                            status.text = "Downloading %.1f / %.1f MB".format(done / 1048576.0, total / 1048576.0)
+                        }
+                    }
+                }
+                runOnUiThread { status.text = "Model downloaded." }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    status.text = "Download failed: ${error.message}"
+                    Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     private fun action(label: String, onClick: () -> Unit): Button =

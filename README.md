@@ -1,7 +1,7 @@
 # YaBoard
 
 Personal Android keyboard. English QWERTY with autocomplete, Cangjie 3 and
-Quick (速成) for Traditional Chinese, Gboard-style dark UI, voice dictation panel.
+Quick for Traditional Chinese, Gboard-style dark UI, offline voice dictation.
 
 ## Install
 
@@ -9,7 +9,7 @@ Quick (速成) for Traditional Chinese, Gboard-style dark UI, voice dictation pa
    `local.properties` or `ANDROID_HOME` must point at the SDK).
 2. Install `app/build/outputs/apk/debug/app-debug.apk`.
 3. Open YaBoard, tap "Enable keyboard", then "Grant microphone".
-4. Switch to YaBoard. The bottom-left pill cycles EN → 倉 (Cangjie 3) → 速 (Quick).
+4. Switch to YaBoard. The bottom-left pill cycles EN, Cangjie 3, then Quick.
 
 ## Cantonese typing (Cangjie 3 / Quick)
 
@@ -26,6 +26,8 @@ an offset index, so RAM stays at roughly the file sizes.
 
 ## Voice
 
-The mic button opens a dictation panel backed by the system recognizer
-(Cantonese quality depends on the device). `VoicePanel` is the seam for a
-sherpa-onnx streaming model later: swap the recognizer, keep the panel.
+The mic button runs sherpa-onnx locally. English uses the small streaming
+zipformer. Cangjie/Quick uses the Cantonese-first offline Wenet model, which also
+recognizes Mandarin. Output passes through a compact OpenCC phrase and character
+dictionary to stay Traditional. Models download on first use into app-private
+storage; YaBoard settings can start those downloads explicitly.

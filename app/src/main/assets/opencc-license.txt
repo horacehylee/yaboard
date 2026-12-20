@@ -1,0 +1,2 @@
+s2t-phrases.tsv and s2t-chars.tsv are compacted from OpenCC dictionaries (Apache-2.0).
+Source: https://github.com/BYVoid/OpenCC
