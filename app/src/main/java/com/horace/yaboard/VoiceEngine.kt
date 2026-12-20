@@ -286,10 +286,16 @@ class VoiceEngine(
         )
     }
 
-    /** Feeds sequential 512-sample Silero windows and reports whether any frame was speech. */
+    /**
+     * Feeds sequential 512-sample Silero windows with noise hysteresis. A lone
+     * loud frame is room noise, keyboard taps or breath; real speech keeps the
+     * probability above the threshold across several windows. Without this the
+     * silence timer never reaches its 5 second budget in daily use.
+     */
     private class SpeechDetector(private val vad: Vad) {
         private val window = FloatArray(512)
         private var buffered = 0
+        private var consecutiveSpeechWindows = 0
 
         fun isSpeech(samples: FloatArray, count: Int): Boolean {
             var speaking = false
@@ -300,7 +306,13 @@ class VoiceEngine(
                 buffered += copied
                 source += copied
                 if (buffered == window.size) {
-                    speaking = speaking || vad.compute(window) >= 0.55f
+                    if (vad.compute(window) >= 0.60f) {
+                        consecutiveSpeechWindows++
+                        // Four windows is about 128 ms of sustained speech.
+                        if (consecutiveSpeechWindows >= 4) speaking = true
+                    } else {
+                        consecutiveSpeechWindows = 0
+                    }
                     buffered = 0
                 }
             }
