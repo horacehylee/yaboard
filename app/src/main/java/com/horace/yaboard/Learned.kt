@@ -185,6 +185,10 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
                 .map { it.key to it.value }
         }
 
+    /** Whether any learned count exists for the word. */
+    fun hasWord(word: String): Boolean =
+        synchronized(lock) { words.containsKey(word.lowercase()) }
+
     /** Everything learned, most used first, for the settings review screens. */
     fun allWords(): List<Pair<String, Int>> = synchronized(lock) {
         words.entries

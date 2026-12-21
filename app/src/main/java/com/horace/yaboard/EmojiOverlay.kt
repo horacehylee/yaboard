@@ -64,9 +64,9 @@ class EmojiOverlay(
         scroll.clipToPadding = true
         scroll.setPadding(0, 0, 0, dp(context, 6))
         column.setPadding(0, 0, 0, dp(context, 6))
-        // Fixed-height grid area: the sheet wraps to a constant height, so the
-        // search row always sits flush on the toolbar with no window resize.
-        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, dp(context, 150)))
+        // Grid area absorbs the sheet height: ImeService gives the sheet a
+        // fixed budget, so the search row always sits flush at the bottom.
+        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(searchRow())
         refresh()
     }
@@ -76,10 +76,6 @@ class EmojiOverlay(
         val measured = (w - paddingLeft - paddingRight) / 8
         if (measured > 0 && measured != cellSize) {
             cellSize = measured
-            // Whole emoji rows only: section label + 3 rows + dead zone, so
-            // the sheet edge always lands between rows, never through one.
-            scroll.layoutParams.height = dp(context, 24) + cellSize * 3 + dp(context, 6)
-            scroll.requestLayout()
             refresh()
         }
     }

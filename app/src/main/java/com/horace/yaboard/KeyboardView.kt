@@ -56,6 +56,9 @@ class KeyboardView(context: Context) : View(context) {
     private val toolbarRects = ArrayList<Pair<ToolbarAction, RectF>>()
     private val pointerKey = HashMap<Int, KeyRect>()
     private val pointerCand = HashMap<Int, Candidate>()
+    // Per-pointer key that already committed at touch-down; cleared once the
+    // finger drags off it so a sliding gesture never fires further keys.
+    private val committedKeys = HashMap<Int, KeyRect>()
     private var voiceActive = false
     private var voiceStatus = ""
     private val voiceBackRect = RectF()
@@ -241,8 +244,15 @@ class KeyboardView(context: Context) : View(context) {
         if (list.isEmpty()) suggestionsExpanded = false
         layoutCandidates()
         layoutPanel()
-        minimumHeight = calcHeight()
-        invalidate()
+        // calcHeight only changes when the expanded panel toggles; setting
+        // minimumHeight unconditionally would relayout the IME window on
+        // every keystroke.
+        val height = calcHeight()
+        if (minimumHeight != height) minimumHeight = height
+        // Typing changes the strip (and the panel, when expanded); the key
+        // rows never move, so redrawing only the damaged area keeps
+        // keystroke frames cheap.
+        if (suggestionsExpanded) invalidate() else invalidateRect(stripRect())
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -273,8 +283,12 @@ class KeyboardView(context: Context) : View(context) {
             val y = contentTop() + stripHeight + gap + r * (keyHeight + gap)
             for ((i, key) in row.keys.withIndex()) {
                 val w = widths[i]
-                val hit = RectF(x, y, x + w, y + keyHeight)
-                keyRects.add(KeyRect(key, hit, hit))
+                // Hit boxes extend half a gap past the drawn pill in every
+                // direction (adjacent boxes meet at cell midpoints), so fast
+                // taps that land between keys still register.
+                val e = gap / 2f
+                val hit = RectF(x - e, y - e, x + w + e, y + keyHeight + e)
+                keyRects.add(KeyRect(key, hit, RectF(x, y, x + w, y + keyHeight)))
                 x += w + gap
             }
         }
@@ -557,6 +571,10 @@ class KeyboardView(context: Context) : View(context) {
         return true
     }
 
+    // Keys commit at touch-down (Gboard-style latency): CHAR and SPACE fire
+    // here, not on release. A finger that drags off its key mid-gesture fires
+    // nothing further, and a long-press alternate swaps out the just-typed
+    // primary via backspace when the finger lifts on the same key.
     private fun press(event: MotionEvent) {
         val id = event.getPointerId(event.actionIndex)
         val x = event.getX(event.actionIndex)
@@ -584,10 +602,22 @@ class KeyboardView(context: Context) : View(context) {
                     listener?.onBackspace()
                     startRepeat(kr)
                     pointerKey[id] = kr
+                    invalidateRect(kr.draw)
+                }
+                KeyKind.SPACE -> {
+                    tap()
+                    pointerKey[id] = kr
+                    committedKeys[id] = kr
+                    listener?.onSpace()
+                    invalidateRect(kr.draw)
                 }
                 else -> {
                     pointerKey[id] = kr
                     if (kr.key.kind == KeyKind.CHAR) {
+                        tap()
+                        committedKeys[id] = kr
+                        listener?.onKey(kr.key.output)
+                        invalidateRect(kr.draw)
                         clearLongPress()
                         longPressKey = kr
                         longPressPointer = id
@@ -647,24 +677,38 @@ class KeyboardView(context: Context) : View(context) {
             val kr = if (suggestionsExpanded) null else hitKey(x, y)
             val cand = hitCandidate(x, y)
             if (id == longPressPointer && kr !== longPressKey) clearLongPress()
-            if (kr != null) {
-                if (pointerKey[id] !== kr) pointerKey[id] = kr
-            } else {
-                pointerKey.remove(id)
+            if (committedKeys.containsKey(id) && kr !== committedKeys[id]) committedKeys.remove(id)
+            val tracked = pointerKey[id]
+            if (kr !== tracked) {
+                if (kr == null) pointerKey.remove(id) else pointerKey[id] = kr
+                tracked?.let { invalidateRect(it.draw) }
+                kr?.let { invalidateRect(it.draw) }
             }
-            if (cand != null) {
-                pointerCand[id] = cand
-            } else if (kr == null) {
-                pointerCand.remove(id)
+            val trackedCand = pointerCand[id]
+            val candChanged = when {
+                cand != null -> if (cand !== trackedCand) {
+                    pointerCand[id] = cand
+                    true
+                } else false
+                kr == null && trackedCand != null -> {
+                    pointerCand.remove(id)
+                    true
+                }
+                else -> false
+            }
+            // Only the expanded panel paints a pressed cell; strip cells do
+            // not highlight under a sliding finger.
+            if (candChanged && suggestionsExpanded) {
+                invalidateRect(RectF(0f, contentTop(), width.toFloat(), contentTop() + panelBlock()))
             }
         }
-        invalidate()
     }
 
     private fun release(event: MotionEvent) {
         val idx = if (event.actionMasked == MotionEvent.ACTION_UP) 0 else event.actionIndex
         val id = event.getPointerId(idx)
         val kr = pointerKey.remove(id)
+        committedKeys.remove(id)
         val cand = pointerCand.remove(id)
         val altFired = longPressAlt
         val altKey = longPressKey
@@ -672,23 +716,23 @@ class KeyboardView(context: Context) : View(context) {
         if (cand != null) {
             tap()
             listener?.onCandidate(cand.word)
-        } else if (kr != null) {
-            when (kr.key.kind) {
-                KeyKind.CHAR -> {
-                    clearLongPress()
-                    tap()
-                    if (altFired != null && altKey === kr) {
-                        listener?.onAlt(altFired)
-                    } else {
-                        listener?.onKey(kr.key.output)
-                    }
-                }
-                KeyKind.SPACE -> { tap(); listener?.onSpace() }
-                KeyKind.BACKSPACE -> stopRepeat()
-                else -> Unit
+        } else if (kr != null && kr.key.kind == KeyKind.CHAR) {
+            clearLongPress()
+            if (altFired != null && altKey === kr) {
+                // The primary letter already went in at touch-down; the
+                // alternate replaces it.
+                tap()
+                listener?.onBackspace()
+                listener?.onAlt(altFired)
             }
+        } else if (kr != null && kr.key.kind == KeyKind.BACKSPACE) {
+            stopRepeat()
         }
-        invalidate()
+        when {
+            cand != null && suggestionsExpanded ->
+                invalidateRect(RectF(0f, contentTop(), width.toFloat(), contentTop() + panelBlock()))
+            kr != null -> invalidateRect(kr.draw)
+        }
     }
 
     private fun clearPointers() {
@@ -696,6 +740,7 @@ class KeyboardView(context: Context) : View(context) {
         clearLongPress()
         pointerKey.clear()
         pointerCand.clear()
+        committedKeys.clear()
         invalidate()
     }
 
@@ -703,6 +748,13 @@ class KeyboardView(context: Context) : View(context) {
     private fun hitCandidate(x: Float, y: Float): Candidate? =
         candRects.firstOrNull { it.second.contains(x, y) }?.first
             ?: panelRects.firstOrNull { it.second.contains(x, y) }?.first
+
+    private fun stripRect(): RectF =
+        RectF(0f, contentTop(), width.toFloat(), contentTop() + stripHeight)
+
+    private fun invalidateRect(rect: RectF) {
+        invalidate(rect.left.toInt(), rect.top.toInt(), rect.right.toInt() + 1, rect.bottom.toInt() + 1)
+    }
     private fun hitToolbar(x: Float, y: Float): ToolbarAction? {
         if (candidates.isNotEmpty()) {
             // In CJK the strip's right zone is the expand chevron, not mic.

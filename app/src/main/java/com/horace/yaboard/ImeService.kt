@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.inputmethodservice.InputMethodService
 import android.os.Bundle
+import android.util.Log
 import android.util.Size
 import android.view.Gravity
 import android.view.WindowManager
@@ -41,6 +42,7 @@ class ImeService : InputMethodService(), KeyboardListener {
     private var candidates: List<Candidate> = emptyList()
     private val buffer = StringBuilder()
     private var lastCommitted = ""
+    private var lastCorrection: Pair<String, String>? = null
 
     private var keyboard: KeyboardView? = null
     private var chipView: ComposeChipView? = null
@@ -97,7 +99,7 @@ class ImeService : InputMethodService(), KeyboardListener {
             emojiOverlay,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                sheetBudgetHeight(),
             ),
         )
         // The band sits between the panels and the keyboard; the chip hangs
@@ -115,7 +117,7 @@ class ImeService : InputMethodService(), KeyboardListener {
             clipboardPanel,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                PanelUi.dp(this, 300),
+                sheetBudgetHeight(),
             ),
         )
         chipView = ComposeChipView(this)
@@ -147,21 +149,25 @@ class ImeService : InputMethodService(), KeyboardListener {
 
     private fun chipBandHeight(): Int = dp(32)
 
-    // The band above the toolbar is transparent, so the app's visible area
-    // only ends where the toolbar starts, not where the input view starts.
+    // Sheets float above the visible keyboard, so the window grows by their
+    // height. A third of the screen keeps the field the app is typing into
+    // visible above the sheet while leaving the grid a few usable rows;
+    // a full-height sheet would squeeze the app under the status bar.
+    private fun sheetBudgetHeight(): Int = resources.displayMetrics.heightPixels / 3
+
+    // Offset from the window top to the first opaque row. The window is
+    // bottom-anchored: when a sheet opens it grows upward over the app, and
+    // reporting the sheet's own top lets the system push apps (and their
+    // fields) above it while keeping the whole window touchable. Summing
+    // heights here instead double-counts the growth: the inset cancels out,
+    // the app never scrolls, and the sheet ends up untouchable.
     override fun onComputeInsets(outInsets: Insets) {
         super.onComputeInsets(outInsets)
-        // Band first; any open panel pushes the visible top up, and its row
-        // collapses the band entirely (chip hidden, panel flush with keys).
-        var contentTop = if (chipView?.visibility == View.VISIBLE) chipBandHeight() else 0
-        autofillRow?.takeIf { it.visibility == View.VISIBLE }?.let {
-            contentTop += if (it.height > 0) it.height else PanelUi.dp(this, 40)
-        }
-        emojiOverlay?.takeIf { it.visibility == View.VISIBLE }?.let {
-            contentTop += if (it.height > 0) it.height else PanelUi.dp(this, 200)
-        }
-        clipboardPanel?.takeIf { it.visibility == View.VISIBLE }?.let {
-            contentTop += PanelUi.dp(this, 300)
+        val contentTop = when {
+            autofillRow?.visibility == View.VISIBLE -> autofillRow?.top ?: 0
+            emojiOverlay?.visibility == View.VISIBLE -> emojiOverlay?.top ?: 0
+            clipboardPanel?.visibility == View.VISIBLE -> clipboardPanel?.top ?: 0
+            else -> chipBandHeight()
         }
         outInsets.contentTopInsets = contentTop
         outInsets.visibleTopInsets = contentTop
@@ -222,6 +228,7 @@ class ImeService : InputMethodService(), KeyboardListener {
         keyboard?.hapticsEnabled = prefs.getBoolean("haptics", false)
         if (!restarting) {
             lastCommitted = ""
+            lastCorrection = null
             clearBuffer()
         }
         clearAutofillRow()
@@ -341,6 +348,7 @@ class ImeService : InputMethodService(), KeyboardListener {
             return
         }
         if (buffer.isNotEmpty()) {
+            lastCorrection = null
             buffer.deleteCharAt(buffer.length - 1)
             when {
                 buffer.isEmpty() && mode == Mode.EN -> {
@@ -354,6 +362,23 @@ class ImeService : InputMethodService(), KeyboardListener {
             }
             refreshCandidates()
         } else {
+            // Gboard-style revert: backspace right after a space-correction
+            // undoes it and puts the typed word back in the field.
+            val revert = lastCorrection
+            lastCorrection = null
+            if (mode == Mode.EN && revert != null) {
+                val corrected = revert.second
+                val before = currentInputConnection
+                    ?.getTextBeforeCursor(corrected.length + 1, 0)?.toString() ?: ""
+                if (before == corrected + " ") {
+                    currentInputConnection?.deleteSurroundingText(corrected.length + 1, 0)
+                    buffer.append(revert.first)
+                    updateComposing()
+                    chipView?.code = ""
+                    refreshCandidates()
+                    return
+                }
+            }
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
         }
     }
@@ -363,6 +388,7 @@ class ImeService : InputMethodService(), KeyboardListener {
         mode = if (mode == Mode.EN) chosenCjk() else Mode.EN
         prefs.edit().putString("mode", mode.persist).apply()
         lastCommitted = ""
+        lastCorrection = null
         clearBuffer()
         keyboard?.setMode(mode.label, mode.cjk)
         syncVoiceEngine()
@@ -386,7 +412,13 @@ class ImeService : InputMethodService(), KeyboardListener {
         when {
             mode == Mode.EN -> {
                 if (buffer.isNotEmpty()) {
-                    commitFinal(displayWord(buffer.toString()), trailingSpace = true)
+                    // Fast typing commits the typed spelling; a misspelling
+                    // snaps to the best dictionary candidate, and a backspace
+                    // right after can undo the snap.
+                    val typed = displayWord(buffer.toString())
+                    val corrected = displayWord(autocorrect(buffer.toString()))
+                    lastCorrection = if (corrected != typed) typed to corrected else null
+                    commitFinal(corrected, trailingSpace = true)
                 } else {
                     // Double space after a word becomes ". " (Gboard habit).
                     val before = currentInputConnection?.getTextBeforeCursor(2, 0)?.toString() ?: ""
@@ -412,6 +444,7 @@ class ImeService : InputMethodService(), KeyboardListener {
     override fun onEnter() {
         if (emojiOverlay?.visibility == View.VISIBLE) return
         if (clipboardPanel?.visibility == View.VISIBLE) return
+        lastCorrection = null
         if (buffer.isNotEmpty()) {
             if (mode == Mode.EN) {
                 commitFinal(displayWord(buffer.toString()))
@@ -439,6 +472,7 @@ class ImeService : InputMethodService(), KeyboardListener {
     override fun onCandidate(word: String) {
         if (emojiOverlay?.visibility == View.VISIBLE) return
         if (clipboardPanel?.visibility == View.VISIBLE) return
+        lastCorrection = null
         if (mode == Mode.EN) {
             commitFinal(displayWord(word), trailingSpace = true)
         } else {
@@ -457,6 +491,7 @@ class ImeService : InputMethodService(), KeyboardListener {
     }
 
     override fun onToolbar(action: ToolbarAction) {
+        Log.d("YaBoardDbg", "onToolbar $action")
         when (action) {
             ToolbarAction.MIC -> if (voiceActive) stopVoice() else startVoice()
             ToolbarAction.BACK -> stopVoice()
@@ -539,6 +574,21 @@ class ImeService : InputMethodService(), KeyboardListener {
         return listOf(Candidate(typed, 1e9)) + rest
     }
 
+    // Space snaps a misspelled word to its best dictionary candidate; real
+    // words (static or learned) pass through untouched. Candidates already
+    // hold the ranked lookup from the last keystroke, so this costs nothing
+    // extra.
+    private fun autocorrect(typedRaw: String): String {
+        val typed = typedRaw.lowercase()
+        if (engine("english.tsv", typoTolerance = true).hasExact(typed)) return typedRaw
+        if (learned.hasWord(typed)) return typedRaw
+        val max = if (typed.length >= 6) 2 else 1
+        return candidates.drop(1).firstOrNull { c ->
+            c.word.lowercase() != typed &&
+                LearnedText.editDistanceWithin(typed, c.word.lowercase(), max) <= max
+        }?.word ?: typedRaw
+    }
+
     // After a commit the strip shows next-word chips: learned bigrams first,
     // then the hand-curated Chinese predictions the store has not seen yet.
     private fun nextChips(): List<Candidate> {
@@ -586,18 +636,23 @@ class ImeService : InputMethodService(), KeyboardListener {
     }
 
     private fun picked(): Map<String, Int> {
+        pickedCache?.let { return it }
         val out = HashMap<String, Int>()
         for ((k, v) in prefs.all) {
             if (k.startsWith("pick:") && v is Int) out[k.removePrefix("pick:")] = v
         }
+        pickedCache = out
         return out
     }
+
+    private var pickedCache: Map<String, Int>? = null
 
     private fun clearBuffer() {
         if (mode == Mode.EN) currentInputConnection?.finishComposingText()
         buffer.setLength(0)
         capitalizeFirst = false
         candidates = emptyList()
+        pickedCache = null
         keyboard?.setCandidates(emptyList())
         chipView?.code = ""
     }
@@ -627,6 +682,7 @@ class ImeService : InputMethodService(), KeyboardListener {
     private fun startVoice() {
         if (voiceActive) return
         val engine = voiceEngine ?: return
+        Log.d("YaBoardDbg", "startVoice engine=${engine.mode}")
         keyboard?.setVoice(true, "Checking voice model…")
         if (!engine.ensureModel()) return
         voiceActive = true

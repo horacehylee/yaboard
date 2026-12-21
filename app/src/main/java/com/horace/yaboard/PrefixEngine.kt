@@ -50,7 +50,11 @@ class PrefixEngine(
                 i++
             }
         }
-        if (typoTolerance && query.length >= 3) collectTypos(query, picked, hits)
+        // Typo tolerance walks every record in the dictionary, so it only
+        // runs when the prefix lookup came up thin; thick hit lists already
+        // have better-ranked candidates and the scan would just burn the
+        // keystroke's frame budget.
+        if (typoTolerance && query.length >= 3 && hits.size < 5) collectTypos(query, picked, hits)
         val exacts = ArrayList<Candidate>()
         val partials = ArrayList<Candidate>()
         for ((word, hit) in hits) {
@@ -60,6 +64,13 @@ class PrefixEngine(
         exacts.sortWith(order)
         partials.sortWith(order)
         return (exacts + partials).take(limit)
+    }
+
+    /** True when a record key equals the query exactly (autocorrect guard). */
+    fun hasExact(key: String): Boolean {
+        val kb = key.lowercase().toByteArray(Charsets.UTF_8)
+        val i = lowerBound(kb)
+        return i < offsets.size && compareKey(offsets[i], kb) == 0
     }
 
     private class Hit(var score: Double, var exact: Boolean)
@@ -90,8 +101,10 @@ class PrefixEngine(
         for (off in offsets) {
             var end = off
             while (bytes[end] != '\t'.code.toByte()) end++
+            // Byte length prefilter: dictionary keys are ASCII, so no String
+            // allocation until edit distance actually runs.
+            if (Math.abs(end - off - query.length) > max) continue
             val key = String(bytes, off, end - off, Charsets.UTF_8)
-            if (Math.abs(key.length - query.length) > max) continue
             val d = editDistanceWithin(query, key, max)
             if (d !in 1..max) continue
             var lineEnd = off
