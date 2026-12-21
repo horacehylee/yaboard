@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YaBoard: the keyboard that learns you, offline</title>
+<style>
+  :root {
+    --bg: #0B1220;
+    --panel: #121C33;
+    --panel2: #16234A;
+    --line: #223254;
+    --text: #E8EEFB;
+    --muted: #9FB0D0;
+    --accent: #5B9BFF;
+    --accent2: #0B57D0;
+    --soft: #A8C7FA;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background:
+      radial-gradient(900px 500px at 70% -10%, rgba(59,111,224,.22), transparent 60%),
+      radial-gradient(700px 420px at 8% 8%, rgba(91,155,255,.10), transparent 55%),
+      var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    line-height: 1.55;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 0 24px 72px; }
+  header { display: flex; align-items: center; gap: 12px; padding: 28px 0; }
+  header img { width: 40px; height: 40px; border-radius: 10px; }
+  header b { font-size: 18px; letter-spacing: .2px; }
+  header span { color: var(--muted); font-size: 14px; margin-left: 8px; }
+  .hero { display: grid; grid-template-columns: 1.25fr .75fr; gap: 40px; align-items: center; padding: 44px 0 20px; }
+  h1 { font-size: clamp(30px, 4.6vw, 44px); line-height: 1.15; letter-spacing: -.4px; }
+  h1 .hl { color: var(--accent); }
+  .sub { color: var(--muted); font-size: 17px; margin: 16px 0 26px; max-width: 54ch; }
+  .cta { display: flex; gap: 12px; flex-wrap: wrap; }
+  .btn {
+    display: inline-block; padding: 12px 22px; border-radius: 12px;
+    font-weight: 600; font-size: 15px; text-decoration: none;
+  }
+  .btn.primary { background: linear-gradient(180deg, var(--accent), var(--accent2)); color: #fff; }
+  .btn.ghost { border: 1px solid var(--line); color: var(--soft); }
+  .btn.ghost:hover { border-color: var(--accent); }
+  .hero-icon { justify-self: center; }
+  .hero-icon img { width: 190px; height: 190px; border-radius: 44px; box-shadow: 0 30px 60px rgba(0,0,0,.45); }
+  .badge {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 13px; color: var(--soft); border: 1px solid var(--line);
+    padding: 6px 12px; border-radius: 999px; margin-bottom: 18px;
+  }
+  .badge .dot { width: 8px; height: 8px; border-radius: 50%; background: #34D399; }
+
+  /* keyboard mockup */
+  .mockup {
+    margin: 34px 0 10px; background: linear-gradient(180deg, #101A30, #0D1526);
+    border: 1px solid var(--line); border-radius: 20px; padding: 14px;
+  }
+  .chips { display: flex; gap: 8px; margin-bottom: 12px; }
+  .chip { font-size: 13px; color: var(--text); background: #1B2A4C; border: 1px solid #2A3D6B; border-radius: 999px; padding: 6px 14px; }
+  .chip.hot { background: linear-gradient(180deg, var(--accent), var(--accent2)); border-color: transparent; color: #fff; font-weight: 600; }
+  .chip .tag { color: var(--soft); font-size: 11px; margin-left: 6px; }
+  .keys { display: grid; grid-template-columns: repeat(10, 1fr); gap: 5px; }
+  .key {
+    background: #1E2C50; border: 1px solid #2A3D6B; border-radius: 8px;
+    text-align: center; padding: 9px 0 7px; font-size: 14px; color: var(--text);
+  }
+  .key small { display: block; color: var(--soft); font-size: 10px; line-height: 1; margin-top: 2px; }
+  .key.wide { grid-column: span 2; }
+  .key.mic { background: linear-gradient(180deg, var(--accent), var(--accent2)); border-color: transparent; }
+  .mock-note { color: var(--muted); font-size: 13px; margin-top: 10px; text-align: center; }
+
+  h2 { font-size: 26px; margin: 56px 0 8px; letter-spacing: -.2px; }
+  .lede { color: var(--muted); margin-bottom: 24px; max-width: 62ch; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+  .card {
+    background: linear-gradient(180deg, var(--panel), #0F1830);
+    border: 1px solid var(--line); border-radius: 16px; padding: 22px;
+  }
+  .card h3 { font-size: 17px; margin: 10px 0 6px; }
+  .card p { color: var(--muted); font-size: 14.5px; }
+  .ico {
+    width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center;
+    background: linear-gradient(180deg, var(--accent), var(--accent2));
+  }
+  .ico svg { width: 20px; height: 20px; stroke: #fff; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 16px; }
+  .strip div { border: 1px solid var(--line); border-radius: 12px; padding: 14px; color: var(--muted); font-size: 13.5px; background: #0F1830; }
+  .strip b { display: block; color: var(--text); font-size: 14px; margin-bottom: 4px; }
+
+  .steps { counter-reset: s; margin-top: 8px; }
+  .step { display: flex; gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .step::before {
+    counter-increment: s; content: counter(s);
+    flex: 0 0 30px; height: 30px; display: grid; place-items: center;
+    background: #1B2A4C; border: 1px solid #2A3D6B; color: var(--soft);
+    border-radius: 9px; font-weight: 700; font-size: 14px;
+  }
+  .step p { color: var(--muted); font-size: 15px; }
+  .step b { color: var(--text); }
+  footer { margin-top: 64px; color: var(--muted); font-size: 13.5px; border-top: 1px solid var(--line); padding-top: 20px; }
+  footer a { color: var(--soft); }
+  @media (max-width: 760px) {
+    .hero { grid-template-columns: 1fr; }
+    .hero-icon { order: -1; }
+    .grid, .strip { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <img src="icon-512.png" alt="YaBoard icon">
+    <b>YaBoard</b><span>keyboard for Android</span>
+  </header>
+
+  <section class="hero">
+    <div>
+      <div class="badge"><span class="dot"></span>Runs on the phone. No cloud, no analytics.</div>
+      <h1>The keyboard that <span class="hl">learns you</span>, offline.</h1>
+      <p class="sub">Type or dictate a word once and it climbs the suggestion bar. Voice typing streams on the device, so it works with no signal. Your clipboard history, emoji, and passwords stay yours.</p>
+      <div class="cta">
+        <a class="btn primary" href="#install">Install YaBoard</a>
+        <a class="btn ghost" href="https://github.com/">View source</a>
+      </div>
+    </div>
+    <div class="hero-icon"><img src="icon-512.png" alt="YaBoard app icon"></div>
+  </section>
+
+  <section class="mockup" aria-hidden="true">
+    <div class="chips">
+      <span class="chip hot">dimsum</span>
+      <span class="chip">hongkong<span class="tag">learned</span></span>
+      <span class="chip">mtr<span class="tag">learned</span></span>
+      <span class="chip">cha<em style="color:var(--soft);font-style:normal">茶</em></span>
+    </div>
+    <div class="keys">
+      <div class="key">Q<small>手</small></div><div class="key">W<small>田</small></div><div class="key">E<small>水</small></div><div class="key">R<small>口</small></div><div class="key">T<small>廿</small></div><div class="key">Y<small>卜</small></div><div class="key">U<small>山</small></div><div class="key">I<small>戈</small></div><div class="key">O<small>人</small></div><div class="key">P<small>心</small></div>
+      <div class="key wide">A<small>日</small></div><div class="key wide">S<small>尸</small></div><div class="key wide">D<small>木</small></div><div class="key wide">F<small>火</small></div><div class="key wide">G<small>土</small></div><div class="key wide">H<small>竹</small></div>
+      <div class="key wide mic">mic</div><div class="key wide">Z<small>重</small></div><div class="key wide">X<small>難</small></div><div class="key wide">C<small>金</small></div>
+    </div>
+    <div class="mock-note">Your words move up on their own. The mic streams on device, even in a tunnel.</div>
+  </section>
+
+  <h2>Why people switch</h2>
+  <p class="lede">Big keyboards learn about you by sending your typing upstream. YaBoard does the learning on the phone, and shows you exactly what it learned.</p>
+  <div class="grid">
+    <div class="card">
+      <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3.2"/></svg></div>
+      <h3>It learns your words, locally</h3>
+      <p>Typed or dictated words get boosted for next time. Open the Learned words screen to read the whole list, and delete anything. Nothing leaves the phone.</p>
+    </div>
+    <div class="card">
+      <div class="ico"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
+      <h3>Voice typing with no internet</h3>
+      <p>Streaming recognition runs on device: English on a small zipformer, Cantonese on an offline Wenet model that also hears Mandarin. Five seconds of silence stops it for you.</p>
+    </div>
+    <div class="card">
+      <div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8"/><path d="M9 9.5h.01M15 9.5h.01"/></svg></div>
+      <h3>An emoji sheet that keeps up</h3>
+      <p>Recents on top, category chips, keyword search. Type "confetti" and the party popper is right there. The button shows an accent pill while the sheet is open.</p>
+    </div>
+    <div class="card">
+      <div class="ico"><svg viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 11h8M8 15h5"/></svg></div>
+      <h3>A clipboard with a memory</h3>
+      <p>Copy anything while typing and find it later in a Gboard-style page. Pin what matters, tap to paste, and pick how long unpinned items stay: 1, 5, or 30 days.</p>
+    </div>
+  </div>
+  <div class="strip">
+    <div><b>Cangjie 3 + Quick</b>Radicals on the keys, Quick mode one setting away, output stays Traditional.</div>
+    <div><b>Passwords it never sees</b>Autofill chips are drawn by your password manager. YaBoard only shows them.</div>
+    <div><b>Light on RAM</b>Dictionaries are memory-mapped, so it holds roughly the file sizes, nothing more.</div>
+    <div><b>No account, no ads</b>Free, no analytics, no sign-in. Models download once, then stay offline.</div>
+  </div>
+
+  <h2 id="install">Install in one minute</h2>
+  <p class="lede">Build the APK, sideload it, and flip two switches.</p>
+  <div class="steps">
+    <div class="step"><p><b>Get the APK.</b> Build with <code>.\gradlew.bat :app:assembleDebug</code> or grab a release from the repo.</p></div>
+    <div class="step"><p><b>Enable the keyboard.</b> Open YaBoard, tap Enable keyboard, and switch your IME to YaBoard.</p></div>
+    <div class="step"><p><b>Grant microphone.</b> Needed once for dictation. Voice models download on first use into app-private storage.</p></div>
+    <div class="step"><p><b>Type.</b> The bottom-left pill switches between English and Cangjie 3 or Quick.</p></div>
+  </div>
+
+  <footer>YaBoard is a personal, open keyboard project. English QWERTY, Cangjie 3 and Quick for Traditional Chinese, offline streaming voice. <a href="../README.md">Full docs</a></footer>
+</div>
+</body>
+</html>

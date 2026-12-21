@@ -1,0 +1,39 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Keycap (art kept inside the 66dp adaptive-icon safe zone) -->
+    <path android:pathData="M43,38 h20 a11,11 0 0 1 11,11 v15 a11,11 0 0 1 -11,11 h-20 a11,11 0 0 1 -11,-11 v-15 a11,11 0 0 1 11,-11 z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="53" android:startY="38"
+                android:endX="53" android:endY="75"
+                android:startColor="#5B9BFF"
+                android:endColor="#0B57D0" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M43,38 h20 a11,11 0 0 1 11,11 v15 a11,11 0 0 1 -11,11 h-20 a11,11 0 0 1 -11,-11 v-15 a11,11 0 0 1 11,-11 z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="53" android:startY="38"
+                android:endX="53" android:endY="56"
+                android:startColor="#40FFFFFF"
+                android:endColor="#00FFFFFF" />
+        </aapt:attr>
+    </path>
+    <!-- Y -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M43.88,47.12 L49.2,47.12 L53,55.1 L56.8,47.12 L62.12,47.12 L56.04,57.76 L56.04,66.88 L49.96,66.88 L49.96,57.76 Z" />
+    <!-- Voice arcs -->
+    <path android:pathData="M76.7,36.5 A 3 3 0 0 1 76.7,41.1"
+        android:strokeColor="#D6E6FF" android:strokeWidth="2.1" android:strokeLineCap="round"/>
+    <path android:pathData="M78.3,34.6 A 5.5 5.5 0 0 1 78.3,43"
+        android:strokeColor="#BFA8C7FA" android:strokeWidth="2.1" android:strokeLineCap="round"/>
+    <path android:pathData="M79.9,32.7 A 8 8 0 0 1 79.9,45"
+        android:strokeColor="#73A8C7FA" android:strokeWidth="2.1" android:strokeLineCap="round"/>
+</vector>
