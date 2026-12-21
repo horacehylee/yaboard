@@ -3,16 +3,23 @@ plugins {
     kotlin("android")
 }
 
+val appVersion = "0.1.0"
+
 android {
     namespace = "com.horace.yaboard"
     compileSdk = 34
+
+    base {
+        // Output APKs as yaboard-<version>-<variant>.apk
+        archivesName = "yaboard-$appVersion"
+    }
 
     defaultConfig {
         applicationId = "com.horace.yaboard"
         minSdk = 26
         targetSdk = 34
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = appVersion
         ndk {
             // YaBoard ships the two ABIs actually used: arm64 phones and x86_64 emulator.
             abiFilters += listOf("arm64-v8a", "x86_64")
