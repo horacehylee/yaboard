@@ -13,6 +13,7 @@ import android.inputmethodservice.InputMethodService
 import android.os.Bundle
 import android.util.Size
 import android.view.Gravity
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.view.KeyEvent
 import android.view.View
@@ -43,6 +44,7 @@ class ImeService : InputMethodService(), KeyboardListener {
 
     private var keyboard: KeyboardView? = null
     private var chipView: ComposeChipView? = null
+    private var inputStack: LinearLayout? = null
     private var autofillRow: LinearLayout? = null
     private var clipboardPanel: ClipboardPanel? = null
     private var emojiOverlay: EmojiOverlay? = null
@@ -64,6 +66,10 @@ class ImeService : InputMethodService(), KeyboardListener {
     }
 
     override fun onCreateInputView(): View {
+        // The chip band above the toolbar is part of the input view but is
+        // never painted: it stays transparent, the app shows through it, and
+        // onComputeInsets tells the system the visible keyboard starts below
+        // it. Window height is therefore constant and nothing jumps.
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.BOTTOM
@@ -93,17 +99,17 @@ class ImeService : InputMethodService(), KeyboardListener {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ),
         )
-        val frame = FrameLayout(this)
-        // Transparent band above the keyboard: hangs the composing code chip
-        // over the app while typing. Its height never changes, so nothing jumps.
+        // The band sits between the panels and the keyboard; the chip hangs
+        // in it above the toolbar, Gboard style.
         chipView = ComposeChipView(this)
         root.addView(
             chipView,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(32),
+                chipBandHeight(),
             ),
         )
+        val frame = FrameLayout(this)
         keyboard = KeyboardView(this).also {
             it.listener = this
             frame.addView(
@@ -114,7 +120,7 @@ class ImeService : InputMethodService(), KeyboardListener {
                 ),
             )
         }
-        window?.window?.decorView?.setBackgroundColor(0)
+        root.addView(frame)
         keyboard?.setMode(mode.label, mode.cjk)
         // Clipboard history is a floating sheet too: the keyboard and its
         // toolbar stay visible below with the clipboard button activated.
@@ -134,10 +140,19 @@ class ImeService : InputMethodService(), KeyboardListener {
                 PanelUi.dp(this, 300),
             ),
         )
-        root.addView(frame)
+        window?.window?.decorView?.setBackgroundColor(0)
         return root
     }
 
+    private fun chipBandHeight(): Int = dp(32)
+
+    // The band above the toolbar is transparent, so the app's visible area
+    // only ends where the toolbar starts, not where the input view starts.
+    override fun onComputeInsets(outInsets: Insets) {
+        super.onComputeInsets(outInsets)
+        outInsets.contentTopInsets = chipBandHeight()
+        outInsets.visibleTopInsets = chipBandHeight()
+    }
     override fun onWindowShown() {
         super.onWindowShown()
         val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
