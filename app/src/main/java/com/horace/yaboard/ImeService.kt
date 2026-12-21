@@ -3,6 +3,10 @@ package com.horace.yaboard
 import android.content.Intent
 import android.content.ClipboardManager
 import android.content.ClipDescription
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import android.os.Build
 import android.os.SystemClock
 import android.inputmethodservice.InputMethodService
@@ -38,6 +42,7 @@ class ImeService : InputMethodService(), KeyboardListener {
     private var lastCommitted = ""
 
     private var keyboard: KeyboardView? = null
+    private var chipView: ComposeChipView? = null
     private var autofillRow: LinearLayout? = null
     private var clipboardPanel: ClipboardPanel? = null
     private var emojiOverlay: EmojiOverlay? = null
@@ -89,6 +94,16 @@ class ImeService : InputMethodService(), KeyboardListener {
             ),
         )
         val frame = FrameLayout(this)
+        // Transparent band above the keyboard: hangs the composing code chip
+        // over the app while typing. Its height never changes, so nothing jumps.
+        chipView = ComposeChipView(this)
+        root.addView(
+            chipView,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(32),
+            ),
+        )
         keyboard = KeyboardView(this).also {
             it.listener = this
             frame.addView(
@@ -246,9 +261,9 @@ class ImeService : InputMethodService(), KeyboardListener {
         consumeShift()
         if (mode == Mode.EN) {
             updateComposing()
-            keyboard?.setComposing("")
+            chipView?.code = ""
         } else {
-            keyboard?.setComposing(buffer.map { Layouts.radicals[it] ?: it }.joinToString(""))
+            chipView?.code = buffer.map { Layouts.radicals[it] ?: it }.joinToString("")
         }
         refreshCandidates()
         keyboard?.setShift(shift, capsLock)
@@ -293,11 +308,11 @@ class ImeService : InputMethodService(), KeyboardListener {
                 buffer.isEmpty() && mode == Mode.EN -> {
                     currentInputConnection?.setComposingText("", 1)
                     currentInputConnection?.finishComposingText()
-                    keyboard?.setComposing("")
+                    chipView?.code = ""
                 }
-                buffer.isEmpty() -> keyboard?.setComposing("")
+                buffer.isEmpty() -> { chipView?.code = "" }
                 mode == Mode.EN -> updateComposing()
-                else -> keyboard?.setComposing(buffer.map { Layouts.radicals[it] ?: it }.joinToString(""))
+                else -> { chipView?.code = buffer.map { Layouts.radicals[it] ?: it }.joinToString("") }
             }
             refreshCandidates()
         } else {
@@ -521,7 +536,7 @@ class ImeService : InputMethodService(), KeyboardListener {
         capitalizeFirst = false
         candidates = emptyList()
         keyboard?.setCandidates(emptyList())
-        keyboard?.setComposing("")
+        chipView?.code = ""
     }
 
     private fun consumeShift() {
@@ -588,5 +603,45 @@ class ImeService : InputMethodService(), KeyboardListener {
     private fun fieldEndsWithWhitespace(): Boolean {
         val before = currentInputConnection?.getTextBeforeCursor(1, 0)?.toString() ?: ""
         return before.isEmpty() || before.last().isWhitespace()
+    }
+}
+
+// Transparent strip above the keyboard that hangs the composing code chip
+// over the app (Gboard style). The view always keeps its height so the
+// keyboard never resizes while a code is being typed.
+private class ComposeChipView(context: Context) : View(context) {
+    var code: String = ""
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    private val density = context.resources.displayMetrics.density
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = PanelUi.ACCENT
+        textSize = 16 * context.resources.displayMetrics.density
+    }
+    private val pillPaint = Paint().apply { color = PanelUi.BG }
+    private val linePaint = Paint().apply {
+        color = PanelUi.ACCENT
+        strokeWidth = 1.5f * context.resources.displayMetrics.density
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (code.isEmpty()) return
+        val d = density
+        val textWidth = textPaint.measureText(code)
+        val rect = RectF(2f * d, 4f * d, 2f * d + textWidth + 14f * d, height - 2f * d)
+        canvas.drawRoundRect(rect, 10f * d, 10f * d, pillPaint)
+        val baseline = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText(code, rect.left + 6f * d, baseline, textPaint)
+        canvas.drawLine(
+            rect.left + 6f * d,
+            rect.bottom - 1.5f * d,
+            rect.left + 6f * d + textWidth,
+            rect.bottom - 1.5f * d,
+            linePaint,
+        )
     }
 }

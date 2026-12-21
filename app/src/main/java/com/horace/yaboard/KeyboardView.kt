@@ -66,8 +66,6 @@ class KeyboardView(context: Context) : View(context) {
     private val repeatHandler = Handler(Looper.getMainLooper())
     private var repeatRunnable: Runnable? = null
     private val density = resources.displayMetrics.density
-    private var composingRow = ""
-    private var composingVisible = false
 
     private val keyHeight = 46f * density
     private val stripHeight = 48f * density
@@ -92,10 +90,6 @@ class KeyboardView(context: Context) : View(context) {
         textAlign = Paint.Align.CENTER
     }
     private val dividerPaint = Paint().apply { color = C_PRESSED; strokeWidth = density }
-    private val composeRowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = C_ACCENT_TEXT
-        textAlign = Paint.Align.LEFT
-    }
     private val underlinePaint = Paint().apply { color = C_ACCENT_TEXT }
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = C_TEXT
@@ -120,21 +114,12 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun contentTop(): Float = pad + panelBlock()
 
-    // The CJK composing code chip lives inside the suggestion strip, so the
-    // strip's top edge never moves relative to the toolbar while typing.
-    fun setComposing(text: String) {
-        composingRow = text
-        composingVisible = cjkMode && text.isNotEmpty()
-        invalidate()
-    }
-
     private fun textPaints() {
         keyPaint.textSize = keyHeight * 0.40f
         hintPaint.textSize = keyHeight * 0.22f
         candPaint.textSize = stripHeight * 0.44f
         candAccentPaint.textSize = stripHeight * 0.44f
         iconPaint.textSize = stripHeight * 0.46f
-        composeRowPaint.textSize = stripHeight * 0.40f
         underlinePaint.strokeWidth = density
     }
 
@@ -149,7 +134,6 @@ class KeyboardView(context: Context) : View(context) {
     fun setMode(label: String, cjk: Boolean) {
         modeLabel = label
         cjkMode = cjk
-        if (!cjk) composingVisible = false
         invalidate()
     }
 
@@ -299,8 +283,7 @@ class KeyboardView(context: Context) : View(context) {
         // Both modes: the strip's right zone holds the mic/chevron slot, so
         // candidates must stop before it (the chevron circle is strip-wide).
         val rightZone = micRect.width()
-        // Leave room for the composing code chip at the strip's left edge.
-        val left = pad + chipWidth() + if (chipWidth() > 0f) gap * 2 else 0f
+        val left = pad
         val right = width - pad - rightZone - gap
         // Gboard rule: equal cells, evenly spaced dividers; a word that cannot
         // fit its cell shrinks the row until the remaining words fit (down to
@@ -381,27 +364,6 @@ class KeyboardView(context: Context) : View(context) {
         drawLongPressPopup(canvas)
     }
 
-    // Composing code chip inline at the strip's left edge, Gboard style, so
-    // the suggestion row keeps the toolbar's exact top edge while typing.
-    private fun drawComposeChip(canvas: Canvas, top: Float, bottom: Float) {
-        if (!composingVisible || composingRow.isEmpty()) return
-        val textWidth = composeRowPaint.measureText(composingRow)
-        val pill = RectF(pad, top + stripHeight * 0.15f, pad + textWidth + pad * 2f, bottom - stripHeight * 0.15f)
-        canvas.drawRoundRect(pill, corner, corner, pillPaint)
-        val baseline = pill.centerY() - (composeRowPaint.descent() + composeRowPaint.ascent()) / 2f
-        canvas.drawText(composingRow, pill.left + pad, baseline, composeRowPaint)
-        canvas.drawLine(
-            pill.left + pad,
-            pill.bottom - density * 3f,
-            pill.left + pad + textWidth,
-            pill.bottom - density * 3f,
-            underlinePaint,
-        )
-    }
-
-    private fun chipWidth(): Float =
-        if (composingVisible && composingRow.isNotEmpty()) composeRowPaint.measureText(composingRow) + pad * 2f else 0f
-
     private fun drawStrip(canvas: Canvas) {
         val midY = contentTop() + stripHeight / 2
         if (voiceActive) {
@@ -410,33 +372,27 @@ class KeyboardView(context: Context) : View(context) {
         }
         if (candidates.isEmpty()) {
             if (toolbarRects.isEmpty()) layoutToolbar()
-            if (composingVisible && composingRow.isNotEmpty()) {
-                // Code with no matches yet: the chip alone holds the strip.
-                drawComposeChip(canvas, contentTop(), contentTop() + stripHeight)
-            } else {
-                val icons = mapOf(
-                    ToolbarAction.EMOJI to R.drawable.ic_emoji,
-                    ToolbarAction.CLIPBOARD to R.drawable.ic_clipboard,
-                    ToolbarAction.SETTINGS to R.drawable.ic_settings,
-                    ToolbarAction.MIC to R.drawable.ic_mic,
-                )
-                for ((action, rect) in toolbarRects) {
-                    val active = action == activeToolbar
-                    if (active) {
-                        canvas.drawRoundRect(rect, stripHeight / 2, stripHeight / 2, accentPaint)
-                    }
-                    drawIcon(
-                        canvas,
-                        icons[action] ?: R.drawable.ic_emoji,
-                        rect.centerX(),
-                        midY,
-                        stripHeight * 0.46f,
-                        if (active) 0xFF0B0E11.toInt() else C_HINT,
-                    )
+            val icons = mapOf(
+                ToolbarAction.EMOJI to R.drawable.ic_emoji,
+                ToolbarAction.CLIPBOARD to R.drawable.ic_clipboard,
+                ToolbarAction.SETTINGS to R.drawable.ic_settings,
+                ToolbarAction.MIC to R.drawable.ic_mic,
+            )
+            for ((action, rect) in toolbarRects) {
+                val active = action == activeToolbar
+                if (active) {
+                    canvas.drawRoundRect(rect, stripHeight / 2, stripHeight / 2, accentPaint)
                 }
+                drawIcon(
+                    canvas,
+                    icons[action] ?: R.drawable.ic_emoji,
+                    rect.centerX(),
+                    midY,
+                    stripHeight * 0.46f,
+                    if (active) 0xFF0B0E11.toInt() else C_HINT,
+                )
             }
         } else {
-            drawComposeChip(canvas, contentTop(), contentTop() + stripHeight)
             for ((index, pair) in candRects.withIndex()) {
                 val (cand, rect) = pair
                 // First candidate is what space commits; tint it so the
