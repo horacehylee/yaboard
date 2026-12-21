@@ -1,15 +1,16 @@
 package com.horace.yaboard
 
-enum class KeyKind { CHAR, SHIFT, BACKSPACE, LANG, SPACE, ENTER, SYMBOLS_TOGGLE }
+enum class KeyKind { CHAR, SHIFT, BACKSPACE, LANG, SPACE, ENTER, SYMBOLS_TOGGLE, PAGE_TOGGLE }
 
-enum class EnterIcon(val glyph: String) {
-    ENTER("⏎"),
-    SEARCH("🔍"),
-    SEND("➤"),
-    GO("→"),
+// Drawn by KeyboardView as monochrome vector icons on the accent pill.
+enum class EnterIcon(val res: Int) {
+    ENTER(R.drawable.ic_return),
+    SEARCH(R.drawable.ic_search),
+    SEND(R.drawable.ic_send),
+    GO(R.drawable.ic_go),
 }
 
-enum class ToolbarAction { GRID, EMOJI, CLIPBOARD, SETTINGS, MIC, BACK }
+enum class ToolbarAction { EMOJI, CLIPBOARD, SETTINGS, MIC, BACK }
 
 data class Key(
     val label: String,
@@ -29,7 +30,7 @@ object Layouts {
         'f' to "火", 'g' to "土", 'h' to "竹", 'i' to "戈", 'j' to "十",
         'k' to "大", 'l' to "中", 'm' to "一", 'n' to "弓", 'o' to "人",
         'p' to "心", 'q' to "手", 'r' to "口", 's' to "尸", 't' to "廿",
-        'u' to "山", 'v' to "女", 'w' to "田", 'x' to "卜", 'y' to "難",
+        'u' to "山", 'v' to "女", 'w' to "田", 'x' to "難", 'y' to "卜", 'z' to "重",
     )
 
     fun letters(): List<Row> = listOf(
@@ -37,47 +38,73 @@ object Layouts {
         Row("asdfghjkl".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
         Row(
             listOf(
-                Key("⇧", KeyKind.SHIFT, weight = 1.3f),
+                Key("", KeyKind.SHIFT, weight = 1.3f),
                 Key("z", KeyKind.CHAR, "z"), Key("x", KeyKind.CHAR, "x"),
                 Key("c", KeyKind.CHAR, "c"), Key("v", KeyKind.CHAR, "v"),
                 Key("b", KeyKind.CHAR, "b"), Key("n", KeyKind.CHAR, "n"),
                 Key("m", KeyKind.CHAR, "m"),
-                Key("⌫", KeyKind.BACKSPACE, weight = 1.3f),
+                Key("", KeyKind.BACKSPACE, weight = 1.3f),
             ),
         ),
         Row(
             listOf(
                 Key("123", KeyKind.SYMBOLS_TOGGLE, weight = 1.1f),
                 Key(",", KeyKind.CHAR, ",", weight = 0.9f),
-                Key("🌐", KeyKind.LANG, weight = 0.9f),
+                Key("", KeyKind.LANG, weight = 0.9f),
                 Key("EN", KeyKind.SPACE, weight = 3.2f),
                 Key(".", KeyKind.CHAR, ".", weight = 0.9f),
-                Key("⏎", KeyKind.ENTER, weight = 1.5f),
+                Key("", KeyKind.ENTER, weight = 1.5f),
             ),
         ),
     )
 
     fun symbols(): List<Row> = listOf(
         Row("1234567890".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
-        Row("@#$%&-+()".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
+        Row("@#$%-+()<>".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
         Row(
             listOf(
-                Key("=\\<", KeyKind.CHAR, "=", weight = 1.3f),
+                Key("=\\<", KeyKind.PAGE_TOGGLE, weight = 1.3f),
                 Key("*", KeyKind.CHAR, "*"), Key("\"", KeyKind.CHAR, "\""),
                 Key("'", KeyKind.CHAR, "'"), Key(":", KeyKind.CHAR, ":"),
                 Key(";", KeyKind.CHAR, ";"), Key("!", KeyKind.CHAR, "!"),
                 Key("?", KeyKind.CHAR, "?"),
-                Key("⌫", KeyKind.BACKSPACE, weight = 1.3f),
+                Key("", KeyKind.BACKSPACE, weight = 1.3f),
             ),
         ),
         Row(
             listOf(
                 Key("ABC", KeyKind.SYMBOLS_TOGGLE, weight = 1.1f),
                 Key(",", KeyKind.CHAR, ",", weight = 0.9f),
-                Key("🌐", KeyKind.LANG, weight = 0.9f),
+                Key("", KeyKind.LANG, weight = 0.9f),
                 Key("space", KeyKind.SPACE, weight = 3.2f),
                 Key(".", KeyKind.CHAR, ".", weight = 0.9f),
-                Key("⏎", KeyKind.ENTER, weight = 1.5f),
+                Key("", KeyKind.ENTER, weight = 1.5f),
+            ),
+        ),
+    )
+
+    // Second symbols page, reached through the "=\<" key on both pages.
+    fun symbolsExtra(): List<Row> = listOf(
+        Row("~`|•√π÷×¶∆".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
+        Row("£€¥^°=\\「」".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
+        Row(
+            listOf(
+                Key("=\\<", KeyKind.PAGE_TOGGLE, weight = 1.3f),
+                Key(".", KeyKind.CHAR, "."), Key(",", KeyKind.CHAR, ","),
+                Key("?", KeyKind.CHAR, "?"), Key("!", KeyKind.CHAR, "!"),
+                Key("'", KeyKind.CHAR, "'"), Key("\"", KeyKind.CHAR, "\""),
+                Key(":", KeyKind.CHAR, ":"), Key(";", KeyKind.CHAR, ";"),
+                Key("", KeyKind.BACKSPACE, weight = 1.3f),
+            ),
+        ),
+        Row(
+            listOf(
+                Key("ABC", KeyKind.SYMBOLS_TOGGLE, weight = 1.1f),
+                Key(",", KeyKind.CHAR, ",", weight = 0.9f),
+                Key("", KeyKind.LANG, weight = 0.9f),
+                Key("space", KeyKind.SPACE, weight = 3.2f),
+                Key(".", KeyKind.CHAR, ".", weight = 0.9f),
+                Key("", KeyKind.ENTER, weight = 1.5f),
             ),
         ),
     )

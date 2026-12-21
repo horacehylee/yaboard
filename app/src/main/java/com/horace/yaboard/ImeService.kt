@@ -1,13 +1,23 @@
 package com.horace.yaboard
 
 import android.content.Intent
+import android.content.ClipboardManager
+import android.content.ClipDescription
+import android.os.Build
+import android.os.SystemClock
 import android.inputmethodservice.InputMethodService
+import android.os.Bundle
+import android.util.Size
 import android.view.Gravity
+import android.widget.FrameLayout
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
-import android.widget.FrameLayout
+import android.view.inputmethod.InlineSuggestionsRequest
+import android.view.inputmethod.InlineSuggestionsResponse
+import android.widget.LinearLayout
+import android.widget.`inline`.InlinePresentationSpec
 
 class ImeService : InputMethodService(), KeyboardListener {
 
@@ -19,6 +29,8 @@ class ImeService : InputMethodService(), KeyboardListener {
 
     private var mode = Mode.EN
     private var shift = false
+    private var capsLock = false
+    private var lastShiftTap = 0L
     private var capitalizeFirst = false
     private var symbolsOn = false
     private var candidates: List<Candidate> = emptyList()
@@ -26,36 +38,124 @@ class ImeService : InputMethodService(), KeyboardListener {
     private var lastCommitted = ""
 
     private var keyboard: KeyboardView? = null
+    private var autofillRow: LinearLayout? = null
+    private var clipboardPanel: ClipboardPanel? = null
+    private var emojiOverlay: EmojiOverlay? = null
+    private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private var voiceEngine: VoiceEngine? = null
     private var voiceActive = false
     private val engines = HashMap<String, PrefixEngine>()
 
     private val prefs by lazy { getSharedPreferences("yaboard", MODE_PRIVATE) }
+    private val clipboardStore by lazy { ClipboardStore(prefs) }
 
     override fun onCreate() {
         super.onCreate()
-        mode = prefs.getString("mode", null)?.let { saved ->
-            Mode.entries.firstOrNull { it.persist == saved }
-        } ?: Mode.EN
+        val saved = prefs.getString("mode", null)?.let { s ->
+            Mode.entries.firstOrNull { it.persist == s }
+        }
+        mode = if (saved == Mode.EN || saved == null) Mode.EN else chosenCjk()
         syncVoiceEngine()
     }
 
     override fun onCreateInputView(): View {
-        val root = FrameLayout(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.BOTTOM
+        }
+        autofillRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xFF111417.toInt())
+            visibility = View.GONE
+        }
+        root.addView(
+            autofillRow,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        emojiOverlay = EmojiOverlay(
+            this,
+            prefs,
+            onEmoji = { emoji -> currentInputConnection?.commitText(emoji, 1) },
+        ).apply { visibility = View.GONE }
+        root.addView(
+            emojiOverlay,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        val frame = FrameLayout(this)
         keyboard = KeyboardView(this).also {
             it.listener = this
-            root.addView(
+            frame.addView(
                 it,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM,
                 ),
             )
         }
         window?.window?.decorView?.setBackgroundColor(0)
         keyboard?.setMode(mode.label, mode.cjk)
+        // Clipboard history is a floating sheet too: the keyboard and its
+        // toolbar stay visible below with the clipboard button activated.
+        clipboardPanel = ClipboardPanel(
+            this,
+            clipboardStore,
+            prefs,
+            onPaste = { text ->
+                currentInputConnection?.commitText(text, 1)
+                closePanels()
+            },
+        ).apply { visibility = View.GONE }
+        root.addView(
+            clipboardPanel,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                PanelUi.dp(this, 300),
+            ),
+        )
+        root.addView(frame)
         return root
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        if (clipListener == null) {
+            clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureClip() }
+            cm.addPrimaryClipChangedListener(clipListener)
+        }
+        captureClip()
+    }
+
+    override fun onWindowHidden() {
+        super.onWindowHidden()
+        clipListener?.let {
+            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).removePrimaryClipChangedListener(it)
+        }
+        clipListener = null
+    }
+
+    // Default IME is the Android 10+ clipboard exemption; capture only while
+    // the keyboard window is visible (listener registered in onWindowShown).
+    private fun captureClip() {
+        if (!prefs.getBoolean("clip_on", true)) return
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = cm.primaryClip ?: return
+        if (Build.VERSION.SDK_INT >= 33 &&
+            clip.description.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
+        ) {
+            return
+        }
+        val text = clip.getItemAt(0).coerceToText(this)?.toString() ?: return
+        if (text.isBlank()) return
+        clipboardStore.add(text)
+        if (clipboardPanel?.visibility == View.VISIBLE) clipboardPanel?.refresh()
     }
 
     override fun onDestroy() {
@@ -66,12 +166,55 @@ class ImeService : InputMethodService(), KeyboardListener {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        closePanels()
         if (!restarting) {
             lastCommitted = ""
             clearBuffer()
         }
+        clearAutofillRow()
         updateEnterIcon()
     }
+
+    // Inline autofill (Android 11+): the platform fills this row with opaque
+    // suggestion views from the user's password manager (Bitwarden etc.).
+    // Credentials never pass through YaBoard; the platform handles taps.
+    override fun onCreateInlineSuggestionsRequest(uiExtras: Bundle): InlineSuggestionsRequest? {
+        val height = dp(48)
+        val spec = InlinePresentationSpec.Builder(
+            Size(dp(220), height),
+            Size(dp(300), height),
+        ).build()
+        return InlineSuggestionsRequest.Builder(listOf(spec))
+            .setMaxSuggestionCount(3)
+            .build()
+    }
+
+    override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
+        val row = autofillRow ?: return false
+        row.removeAllViews()
+        val suggestions = response.inlineSuggestions
+        if (suggestions.isEmpty()) {
+            row.visibility = View.GONE
+            return false
+        }
+        val size = Size(dp(220), dp(48))
+        for (suggestion in suggestions) {
+            suggestion.inflate(this, size, mainExecutor) { view ->
+                row.addView(view)
+                row.visibility = View.VISIBLE
+            }
+        }
+        return true
+    }
+
+    private fun clearAutofillRow() {
+        autofillRow?.let {
+            it.removeAllViews()
+            it.visibility = View.GONE
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun updateEnterIcon() {
         val action = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
@@ -86,6 +229,14 @@ class ImeService : InputMethodService(), KeyboardListener {
     }
 
     override fun onKey(output: String) {
+        if (emojiOverlay?.visibility == View.VISIBLE) {
+            emojiOverlay?.typeChar(output.lowercase())
+            return
+        }
+        if (clipboardPanel?.visibility == View.VISIBLE) {
+            clipboardPanel?.typeChar(output.lowercase())
+            return
+        }
         if (symbolsOn) {
             currentInputConnection?.commitText(output, 1)
             return
@@ -100,15 +251,42 @@ class ImeService : InputMethodService(), KeyboardListener {
             keyboard?.setComposing(buffer.map { Layouts.radicals[it] ?: it }.joinToString(""))
         }
         refreshCandidates()
-        keyboard?.setShift(shift)
+        keyboard?.setShift(shift, capsLock)
     }
 
     override fun onShift() {
-        shift = !shift
-        keyboard?.setShift(shift)
+        val now = SystemClock.uptimeMillis()
+        when {
+            capsLock -> {
+                capsLock = false
+                shift = false
+            }
+            shift && now - lastShiftTap < 350 -> capsLock = true
+            else -> shift = !shift
+        }
+        lastShiftTap = now
+        keyboard?.setShift(shift, capsLock)
+    }
+
+    // Long-press alternates commit straight into the field: the digit on EN
+    // keys, the latin letter on CJK keys (bypassing the composing buffer).
+    override fun onAlt(text: String) {
+        when {
+            emojiOverlay?.visibility == View.VISIBLE -> emojiOverlay?.typeChar(text)
+            clipboardPanel?.visibility == View.VISIBLE -> clipboardPanel?.typeChar(text)
+            else -> currentInputConnection?.commitText(text, 1)
+        }
     }
 
     override fun onBackspace() {
+        if (emojiOverlay?.visibility == View.VISIBLE) {
+            emojiOverlay?.backspace()
+            return
+        }
+        if (clipboardPanel?.visibility == View.VISIBLE) {
+            clipboardPanel?.backspace()
+            return
+        }
         if (buffer.isNotEmpty()) {
             buffer.deleteCharAt(buffer.length - 1)
             when {
@@ -129,11 +307,7 @@ class ImeService : InputMethodService(), KeyboardListener {
 
     override fun onMode() {
         if (voiceActive) stopVoice()
-        mode = when (mode) {
-            Mode.EN -> Mode.CANGJIE
-            Mode.CANGJIE -> Mode.QUICK
-            Mode.QUICK -> Mode.EN
-        }
+        mode = if (mode == Mode.EN) chosenCjk() else Mode.EN
         prefs.edit().putString("mode", mode.persist).apply()
         lastCommitted = ""
         clearBuffer()
@@ -141,13 +315,34 @@ class ImeService : InputMethodService(), KeyboardListener {
         syncVoiceEngine()
     }
 
+    // The language key toggles EN with the one enabled Chinese mode
+    // (Cangjie 3 by default; Quick can be picked in YaBoard settings).
+    private fun chosenCjk(): Mode =
+        Mode.entries.firstOrNull { it.cjk && it.persist == prefs.getString("cjk", null) }
+            ?: Mode.CANGJIE
+
     override fun onSpace() {
+        if (emojiOverlay?.visibility == View.VISIBLE) {
+            emojiOverlay?.typeChar(" ")
+            return
+        }
+        if (clipboardPanel?.visibility == View.VISIBLE) {
+            clipboardPanel?.typeChar(" ")
+            return
+        }
         when {
             mode == Mode.EN -> {
                 if (buffer.isNotEmpty()) {
                     commitFinal(displayWord(buffer.toString()), trailingSpace = true)
                 } else {
-                    currentInputConnection?.commitText(" ", 1)
+                    // Double space after a word becomes ". " (Gboard habit).
+                    val before = currentInputConnection?.getTextBeforeCursor(2, 0)?.toString() ?: ""
+                    if (before.length == 2 && before[0].isLetterOrDigit() && before[1] == ' ') {
+                        currentInputConnection?.deleteSurroundingText(1, 0)
+                        currentInputConnection?.commitText(". ", 1)
+                    } else {
+                        currentInputConnection?.commitText(" ", 1)
+                    }
                 }
                 clearBuffer()
             }
@@ -162,6 +357,8 @@ class ImeService : InputMethodService(), KeyboardListener {
     }
 
     override fun onEnter() {
+        if (emojiOverlay?.visibility == View.VISIBLE) return
+        if (clipboardPanel?.visibility == View.VISIBLE) return
         if (buffer.isNotEmpty()) {
             if (mode == Mode.EN) {
                 commitFinal(displayWord(buffer.toString()))
@@ -187,6 +384,8 @@ class ImeService : InputMethodService(), KeyboardListener {
     }
 
     override fun onCandidate(word: String) {
+        if (emojiOverlay?.visibility == View.VISIBLE) return
+        if (clipboardPanel?.visibility == View.VISIBLE) return
         if (mode == Mode.EN) {
             commitFinal(displayWord(word), trailingSpace = true)
         } else {
@@ -199,6 +398,8 @@ class ImeService : InputMethodService(), KeyboardListener {
     }
 
     override fun onSymbolsToggle() {
+        if (emojiOverlay?.visibility == View.VISIBLE) return
+        if (clipboardPanel?.visibility == View.VISIBLE) return
         symbolsOn = !symbolsOn
         clearBuffer()
         keyboard?.setSymbols(symbolsOn)
@@ -208,12 +409,51 @@ class ImeService : InputMethodService(), KeyboardListener {
         when (action) {
             ToolbarAction.MIC -> if (voiceActive) stopVoice() else startVoice()
             ToolbarAction.BACK -> stopVoice()
+            ToolbarAction.EMOJI -> toggleEmojiOverlay()
+            ToolbarAction.CLIPBOARD -> toggleClipboardSheet()
             ToolbarAction.SETTINGS -> startActivity(
                 Intent(this, SettingsActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
             else -> Unit
         }
+    }
+
+    // The emoji and clipboard sheets float above the keyboard, Gboard-style:
+    // the keyboard and its toolbar stay visible with the page button active.
+    private fun toggleEmojiOverlay() {
+        val showing = emojiOverlay?.visibility == View.VISIBLE
+        closePanels()
+        if (showing) return
+        currentInputConnection?.finishComposingText()
+        clearBuffer()
+        emojiOverlay?.reset()
+        emojiOverlay?.visibility = View.VISIBLE
+        keyboard?.setActiveToolbar(ToolbarAction.EMOJI)
+        // Rebuild after the first layout pass: children added before the view
+        // is attached can miss the initial draw on a cold IME process.
+        emojiOverlay?.post { emojiOverlay?.refresh() }
+    }
+
+    private fun closePanels() {
+        clipboardPanel?.visibility = View.GONE
+        clipboardPanel?.reset()
+        emojiOverlay?.visibility = View.GONE
+        emojiOverlay?.reset()
+        keyboard?.setActiveToolbar(null)
+        keyboard?.visibility = View.VISIBLE
+    }
+
+    private fun toggleClipboardSheet() {
+        val showing = clipboardPanel?.visibility == View.VISIBLE
+        closePanels()
+        if (showing) return
+        currentInputConnection?.finishComposingText()
+        clearBuffer()
+        captureClip()
+        clipboardPanel?.refresh()
+        clipboardPanel?.visibility = View.VISIBLE
+        keyboard?.setActiveToolbar(ToolbarAction.CLIPBOARD)
     }
 
     private fun refreshCandidates() {
@@ -285,7 +525,7 @@ class ImeService : InputMethodService(), KeyboardListener {
     }
 
     private fun consumeShift() {
-        if (shift) shift = false
+        if (shift && !capsLock) shift = false
     }
 
     // The selected typing mode chooses the offline ASR model automatically.

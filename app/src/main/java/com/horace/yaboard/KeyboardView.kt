@@ -2,9 +2,14 @@ package com.horace.yaboard
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.drawable.Drawable
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 
@@ -12,6 +17,7 @@ data class Candidate(val word: String, val score: Double)
 
 interface KeyboardListener {
     fun onKey(output: String)
+    fun onAlt(text: String)
     fun onShift()
     fun onBackspace()
     fun onMode()
@@ -30,10 +36,19 @@ class KeyboardView(context: Context) : View(context) {
     private var cjkMode = false
     private var shift = false
     private var candidates: List<Candidate> = emptyList()
+    private var allCandidates: List<Candidate> = emptyList()
+    private var suggestionsExpanded = false
+    private val panelRects = ArrayList<Pair<Candidate, RectF>>()
     private var modeLabel = "EN"
     private var enterIcon = EnterIcon.ENTER
+    private var activeToolbar: ToolbarAction? = null
 
-    private val rows get() = if (symbolsOn) Layouts.symbols() else Layouts.letters()
+    private val rows get() =
+        when {
+            !symbolsOn -> Layouts.letters()
+            symbolsPage == 0 -> Layouts.symbols()
+            else -> Layouts.symbolsExtra()
+        }
     private val keyRects = ArrayList<KeyRect>()
     private val candRects = ArrayList<Pair<Candidate, RectF>>()
     private val toolbarRects = ArrayList<Pair<ToolbarAction, RectF>>()
@@ -42,10 +57,17 @@ class KeyboardView(context: Context) : View(context) {
     private var voiceActive = false
     private var voiceStatus = ""
     private val voiceBackRect = RectF()
+    private var shiftLock = false
+    private var symbolsPage = 0
+    private var longPressKey: KeyRect? = null
+    private var longPressPointer = -1
+    private var longPressAlt: String? = null
+    private val iconCache = HashMap<Int, Drawable?>()
+    private val repeatHandler = Handler(Looper.getMainLooper())
+    private var repeatRunnable: Runnable? = null
     private val density = resources.displayMetrics.density
     private var composingRow = ""
     private var composingVisible = false
-    private val composeRowHeight = 30f * density
 
     private val keyHeight = 46f * density
     private val stripHeight = 48f * density
@@ -59,6 +81,10 @@ class KeyboardView(context: Context) : View(context) {
     private val pressedPaint = Paint().apply { color = C_PRESSED }
     private val candPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = C_TEXT
+        textAlign = Paint.Align.CENTER
+    }
+    private val candAccentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = C_ACCENT_TEXT
         textAlign = Paint.Align.CENTER
     }
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -77,10 +103,6 @@ class KeyboardView(context: Context) : View(context) {
         typeface = Typeface.DEFAULT
     }
     private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C_HINT }
-    private val enterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-        textAlign = Paint.Align.CENTER
-    }
 
     private class KeyRect(val key: Key, val hit: RectF, val draw: RectF)
 
@@ -90,23 +112,19 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun calcHeight(): Int =
-        (pad * 2 + (if (composingVisible) composeRowHeight + gap else 0f) + stripHeight + 4 * keyHeight + 3 * gap).toInt()
+        (pad * 2 + panelBlock() + stripHeight + 4 * keyHeight + 3 * gap).toInt()
 
-    private fun contentTop(): Float = pad + (if (composingVisible) composeRowHeight + gap else 0f)
+    // Expanded suggestions add two key-sized rows above the toolbar strip, so
+    // the keyboard below never moves or resizes when the panel opens.
+    private fun panelBlock(): Float = if (suggestionsExpanded) 2 * (keyHeight + gap) else 0f
 
-    // CJK composing code (radicals) previews on its own row above the strip;
-    // the target field stays untouched until a word commits.
+    private fun contentTop(): Float = pad + panelBlock()
+
+    // The CJK composing code chip lives inside the suggestion strip, so the
+    // strip's top edge never moves relative to the toolbar while typing.
     fun setComposing(text: String) {
         composingRow = text
-        val visible = cjkMode && text.isNotEmpty()
-        if (visible != composingVisible) {
-            composingVisible = visible
-            minimumHeight = calcHeight()
-            requestLayout()
-            layoutKeys()
-            layoutCandidates()
-            layoutToolbar()
-        }
+        composingVisible = cjkMode && text.isNotEmpty()
         invalidate()
     }
 
@@ -114,22 +132,24 @@ class KeyboardView(context: Context) : View(context) {
         keyPaint.textSize = keyHeight * 0.40f
         hintPaint.textSize = keyHeight * 0.22f
         candPaint.textSize = stripHeight * 0.44f
+        candAccentPaint.textSize = stripHeight * 0.44f
         iconPaint.textSize = stripHeight * 0.46f
-        enterPaint.textSize = keyHeight * 0.40f
-        composeRowPaint.textSize = composeRowHeight * 0.7f
+        composeRowPaint.textSize = stripHeight * 0.40f
         underlinePaint.strokeWidth = density
     }
 
     private val micRect = RectF()
 
-    fun setShift(on: Boolean) {
+    fun setShift(on: Boolean, lock: Boolean = false) {
         shift = on
+        shiftLock = lock
         invalidate()
     }
 
     fun setMode(label: String, cjk: Boolean) {
         modeLabel = label
         cjkMode = cjk
+        if (!cjk) composingVisible = false
         invalidate()
     }
 
@@ -138,10 +158,83 @@ class KeyboardView(context: Context) : View(context) {
         invalidate()
     }
 
+    // Accent pill behind the toolbar icon whose page (emoji sheet) is open.
+    fun setActiveToolbar(action: ToolbarAction?) {
+        activeToolbar = action
+        invalidate()
+    }
+
     fun setSymbols(on: Boolean) {
         symbolsOn = on
+        symbolsPage = 0
         layoutKeys()
         invalidate()
+    }
+
+    private fun icon(res: Int): Drawable? =
+        iconCache.getOrPut(res) { context.getDrawable(res)?.mutate() }
+
+    private fun drawIcon(canvas: Canvas, res: Int, cx: Float, cy: Float, size: Float, tint: Int) {
+        val d = icon(res) ?: return
+        d.setTint(tint)
+        d.setBounds(
+            (cx - size / 2).toInt(),
+            (cy - size / 2).toInt(),
+            (cx + size / 2).toInt(),
+            (cy + size / 2).toInt(),
+        )
+        d.draw(canvas)
+    }
+
+    private fun tap() {
+        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+    }
+
+    // Long-press alternates: digits on EN letter keys (their hints), the
+    // latin letter on CJK keys. Fires after 400ms; releasing on the key
+    // commits the alternate instead of the primary output.
+    private fun altFor(kr: KeyRect): String? = when {
+        kr.key.kind != KeyKind.CHAR -> null
+        cjkMode -> kr.key.output.takeIf { it.length == 1 }
+        kr.key.hint.isNotEmpty() && kr.key.hint != kr.key.label -> kr.key.hint
+        else -> null
+    }
+
+    private val longPressRunnable = Runnable {
+        val kr = longPressKey
+        val alt = kr?.let { altFor(it) }
+        if (kr != null && alt != null) {
+            longPressAlt = alt
+            tap()
+            invalidate()
+        }
+    }
+
+    private fun clearLongPress() {
+        repeatHandler.removeCallbacks(longPressRunnable)
+        longPressKey = null
+        longPressPointer = -1
+        if (longPressAlt != null) {
+            longPressAlt = null
+            invalidate()
+        }
+    }
+
+    private fun drawLongPressPopup(canvas: Canvas) {
+        val kr = longPressKey ?: return
+        val alt = longPressAlt ?: return
+        val w = keyHeight * 0.9f
+        val h = keyHeight * 0.8f
+        val rect = RectF(
+            kr.draw.centerX() - w / 2,
+            kr.draw.top - h - 6f * density,
+            kr.draw.centerX() + w / 2,
+            kr.draw.top - 6f * density,
+        )
+        canvas.drawRoundRect(rect, corner, corner, pressedPaint)
+        keyPaint.textSize = keyHeight * 0.42f
+        val label = if (!cjkMode && alt.length == 1 && shift) alt.uppercase() else alt
+        canvas.drawText(label, rect.centerX(), rect.centerY() - (keyPaint.descent() + keyPaint.ascent()) / 2, keyPaint)
     }
 
     // Voice mode: strip turns into the Gboard voice bar, keyboard stays usable.
@@ -152,8 +245,12 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     fun setCandidates(list: List<Candidate>) {
+        allCandidates = list
         candidates = list.take(5)
+        if (list.isEmpty()) suggestionsExpanded = false
         layoutCandidates()
+        layoutPanel()
+        minimumHeight = calcHeight()
         invalidate()
     }
 
@@ -162,6 +259,7 @@ class KeyboardView(context: Context) : View(context) {
         layoutKeys()
         layoutCandidates()
         layoutToolbar()
+        layoutPanel()
     }
 
     private fun layoutKeys() {
@@ -198,8 +296,11 @@ class KeyboardView(context: Context) : View(context) {
         val top = contentTop()
         val bottom = contentTop() + stripHeight
         if (candidates.isEmpty()) return
-        val rightZone = if (cjkMode) stripHeight * 0.8f else micRect.width()
-        val left = pad
+        // Both modes: the strip's right zone holds the mic/chevron slot, so
+        // candidates must stop before it (the chevron circle is strip-wide).
+        val rightZone = micRect.width()
+        // Leave room for the composing code chip at the strip's left edge.
+        val left = pad + chipWidth() + if (chipWidth() > 0f) gap * 2 else 0f
         val right = width - pad - rightZone - gap
         // Gboard rule: equal cells, evenly spaced dividers; a word that cannot
         // fit its cell shrinks the row until the remaining words fit (down to
@@ -220,42 +321,86 @@ class KeyboardView(context: Context) : View(context) {
         toolbarRects.clear()
         val width = width.toFloat()
         if (width <= 0) return
-        val actions = ToolbarAction.entries
         val top = contentTop()
         val bottom = contentTop() + stripHeight
+        // Four icons evenly distributed across the strip; the mic keeps the
+        // last slot so it stays rightmost in the toolbar, candidate and
+        // voice states alike (they all draw and hit-test via micRect).
+        val actions = ToolbarAction.entries.filter { it != ToolbarAction.BACK }
         val inner = width - pad * 2
         actions.forEachIndexed { i, action ->
-            val cx = pad + inner * (0.08f + 0.21f * i)
+            val cx = pad + inner * (i + 0.5f) / actions.size
             val rect = RectF(cx - stripHeight / 2, top, cx + stripHeight / 2, bottom)
             toolbarRects.add(action to rect)
+            if (action == ToolbarAction.MIC) micRect.set(rect)
         }
-        micRect.set(width - pad - stripHeight, top, width - pad, bottom)
+    }
+
+    // Expanded-suggestion panel: laid out below the strip in whole rows only,
+    // so the sheet edge never slices through a word cell.
+    private fun layoutPanel() {
+        panelRects.clear()
+        if (!suggestionsExpanded) return
+        // Key-sized cells: 10 per row like the letter rows, two rows, showing
+        // the candidates beyond the strip's top five.
+        val top = contentTop() - panelBlock()
+        val cols = 10
+        val cellW = (width - pad * 2) / cols
+        allCandidates.drop(5).take(20).forEachIndexed { i, cand ->
+            val col = i % cols
+            val row = i / cols
+            panelRects.add(
+                cand to RectF(
+                    pad + cellW * col,
+                    top + row * (keyHeight + gap),
+                    pad + cellW * (col + 1),
+                    top + row * (keyHeight + gap) + keyHeight,
+                ),
+            )
+        }
+    }
+
+    private fun toggleSuggestions() {
+        suggestionsExpanded = !suggestionsExpanded
+        minimumHeight = calcHeight()
+        requestLayout()
+        layoutPanel()
+        clearPointers()
+        invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
-        // The composing row's area stays transparent so the app shows
-        // through behind the code pill, like Gboard.
+        // Full-bleed background: the pad strip above the toolbar stays dark so
+        // the sheet reads as one continuous surface and the visible keyboard
+        // body never moves while the composing chip appears or clears.
+        canvas.drawRect(0f, 0f, width.toFloat(), contentTop(), bgPaint)
         canvas.drawRect(0f, contentTop(), width.toFloat(), height.toFloat(), bgPaint)
-        drawComposeRow(canvas)
+        drawPanel(canvas)
         drawStrip(canvas)
         drawKeys(canvas)
+        drawLongPressPopup(canvas)
     }
 
-    private fun drawComposeRow(canvas: Canvas) {
+    // Composing code chip inline at the strip's left edge, Gboard style, so
+    // the suggestion row keeps the toolbar's exact top edge while typing.
+    private fun drawComposeChip(canvas: Canvas, top: Float, bottom: Float) {
         if (!composingVisible || composingRow.isEmpty()) return
         val textWidth = composeRowPaint.measureText(composingRow)
-        val pill = RectF(pad, pad, pad + textWidth + pad * 2f, pad + composeRowHeight)
+        val pill = RectF(pad, top + stripHeight * 0.15f, pad + textWidth + pad * 2f, bottom - stripHeight * 0.15f)
         canvas.drawRoundRect(pill, corner, corner, pillPaint)
         val baseline = pill.centerY() - (composeRowPaint.descent() + composeRowPaint.ascent()) / 2f
-        canvas.drawText(composingRow, pill.centerX() - textWidth / 2f, baseline, composeRowPaint)
+        canvas.drawText(composingRow, pill.left + pad, baseline, composeRowPaint)
         canvas.drawLine(
-            pill.centerX() - textWidth / 2f,
+            pill.left + pad,
             pill.bottom - density * 3f,
-            pill.centerX() + textWidth / 2f,
+            pill.left + pad + textWidth,
             pill.bottom - density * 3f,
             underlinePaint,
         )
     }
+
+    private fun chipWidth(): Float =
+        if (composingVisible && composingRow.isNotEmpty()) composeRowPaint.measureText(composingRow) + pad * 2f else 0f
 
     private fun drawStrip(canvas: Canvas) {
         val midY = contentTop() + stripHeight / 2
@@ -265,30 +410,58 @@ class KeyboardView(context: Context) : View(context) {
         }
         if (candidates.isEmpty()) {
             if (toolbarRects.isEmpty()) layoutToolbar()
-            val glyphs = mapOf(
-                ToolbarAction.GRID to "▦",
-                ToolbarAction.EMOJI to "☺",
-                ToolbarAction.CLIPBOARD to "✎",
-                ToolbarAction.SETTINGS to "⚙",
-                ToolbarAction.MIC to "🎙",
-            )
-            for ((action, rect) in toolbarRects) {
-                canvas.drawText(glyphs[action].orEmpty(), rect.centerX(), midY + iconPaint.textSize / 3, iconPaint)
+            if (composingVisible && composingRow.isNotEmpty()) {
+                // Code with no matches yet: the chip alone holds the strip.
+                drawComposeChip(canvas, contentTop(), contentTop() + stripHeight)
+            } else {
+                val icons = mapOf(
+                    ToolbarAction.EMOJI to R.drawable.ic_emoji,
+                    ToolbarAction.CLIPBOARD to R.drawable.ic_clipboard,
+                    ToolbarAction.SETTINGS to R.drawable.ic_settings,
+                    ToolbarAction.MIC to R.drawable.ic_mic,
+                )
+                for ((action, rect) in toolbarRects) {
+                    val active = action == activeToolbar
+                    if (active) {
+                        canvas.drawRoundRect(rect, stripHeight / 2, stripHeight / 2, accentPaint)
+                    }
+                    drawIcon(
+                        canvas,
+                        icons[action] ?: R.drawable.ic_emoji,
+                        rect.centerX(),
+                        midY,
+                        stripHeight * 0.46f,
+                        if (active) 0xFF0B0E11.toInt() else C_HINT,
+                    )
+                }
             }
         } else {
-            for ((cand, rect) in candRects) {
-                canvas.drawText(cand.word, rect.centerX(), midY + candPaint.textSize / 3, candPaint)
+            drawComposeChip(canvas, contentTop(), contentTop() + stripHeight)
+            for ((index, pair) in candRects.withIndex()) {
+                val (cand, rect) = pair
+                // First candidate is what space commits; tint it so the
+                // shortcut is visible.
+                val paint = if (index == 0) candAccentPaint else candPaint
+                canvas.drawText(cand.word, rect.centerX(), midY + candPaint.textSize / 3, paint)
             }
             for (i in 1 until candRects.size) {
                 val x = candRects[i].second.left
                 canvas.drawLine(x, midY - stripHeight * 0.25f, x, midY + stripHeight * 0.25f, dividerPaint)
             }
             if (cjkMode) {
-                iconPaint.textSize = stripHeight * 0.5f
-                canvas.drawText("⌄", width - pad - stripHeight * 0.4f, midY + iconPaint.textSize / 3, iconPaint)
-                iconPaint.textSize = stripHeight * 0.46f
+                if (suggestionsExpanded) {
+                    canvas.drawRoundRect(micRect, stripHeight / 2, stripHeight / 2, accentPaint)
+                }
+                drawIcon(
+                    canvas,
+                    if (suggestionsExpanded) R.drawable.ic_chevron_up else R.drawable.ic_chevron_down,
+                    micRect.centerX(),
+                    midY,
+                    stripHeight * 0.44f,
+                    if (suggestionsExpanded) 0xFF0B0E11.toInt() else C_HINT,
+                )
             } else {
-                canvas.drawText("🎙", micRect.centerX(), midY + iconPaint.textSize / 3, iconPaint)
+                drawIcon(canvas, R.drawable.ic_mic, micRect.centerX(), midY, stripHeight * 0.46f, C_HINT)
             }
         }
     }
@@ -297,15 +470,18 @@ class KeyboardView(context: Context) : View(context) {
     private fun drawVoiceStrip(canvas: Canvas) {
         val midY = contentTop() + stripHeight / 2
         voiceBackRect.set(pad, contentTop(), pad + stripHeight, contentTop() + stripHeight)
-        iconPaint.textSize = stripHeight * 0.5f
-        canvas.drawText("←", voiceBackRect.centerX(), midY + iconPaint.textSize / 3, iconPaint)
+        drawIcon(canvas, R.drawable.ic_arrow_back, voiceBackRect.centerX(), midY, stripHeight * 0.46f, C_HINT)
         val statusX = (voiceBackRect.right + micRect.left) / 2f
         canvas.drawText(voiceStatus, statusX, midY + candPaint.textSize / 3, candPaint)
+        // Breathing mic pill while dictation is running.
+        val t = (SystemClock.uptimeMillis() % 900) / 900f
+        val pulse = 0.6f + 0.4f * (0.5f + 0.5f * Math.sin(t * 2 * Math.PI).toFloat())
+        accentPaint.alpha = (255 * pulse).toInt()
         val pill = RectF(micRect.left + gap, micRect.top + gap, micRect.right - gap, micRect.bottom - gap)
         canvas.drawRoundRect(pill, pill.height() / 2f, pill.height() / 2f, accentPaint)
-        enterPaint.textSize = stripHeight * 0.44f
-        canvas.drawText("🎙", pill.centerX(), midY + enterPaint.textSize / 3, enterPaint)
-        iconPaint.textSize = stripHeight * 0.46f
+        accentPaint.alpha = 255
+        drawIcon(canvas, R.drawable.ic_mic, pill.centerX(), midY, stripHeight * 0.44f, 0xFFFFFFFF.toInt())
+        postInvalidateOnAnimation()
     }
 
     private fun pressVoice(event: MotionEvent): Boolean {
@@ -337,7 +513,7 @@ class KeyboardView(context: Context) : View(context) {
                         keyPaint.textSize = keyHeight * 0.36f
                         canvas.drawText(Layouts.radicals[key.output[0]].orEmpty(), cx, cy, keyPaint)
                         hintPaint.textAlign = Paint.Align.RIGHT
-                        canvas.drawText(key.output, kr.draw.right - pad * 2, kr.draw.top + hintPaint.textSize * 1.4f, hintPaint)
+                        canvas.drawText(key.output, kr.draw.right - pad * 0.6f, kr.draw.top + hintPaint.textSize * 1.15f, hintPaint)
                         hintPaint.textAlign = Paint.Align.LEFT
                     } else {
                         keyPaint.textSize = keyHeight * 0.40f
@@ -345,7 +521,7 @@ class KeyboardView(context: Context) : View(context) {
                         canvas.drawText(label, cx, cy, keyPaint)
                         if (key.hint.isNotEmpty() && key.hint != key.label) {
                             hintPaint.textAlign = Paint.Align.RIGHT
-                            canvas.drawText(key.hint, kr.draw.right - pad * 2, kr.draw.top + hintPaint.textSize * 1.4f, hintPaint)
+                            canvas.drawText(key.hint, kr.draw.right - pad * 0.6f, kr.draw.top + hintPaint.textSize * 1.15f, hintPaint)
                             hintPaint.textAlign = Paint.Align.LEFT
                         }
                     }
@@ -354,7 +530,8 @@ class KeyboardView(context: Context) : View(context) {
                     val pill = RectF(kr.draw.left + pad, kr.draw.top + pad, kr.draw.right - pad, kr.draw.bottom - pad)
                     if (pressed) canvas.drawRoundRect(pill, corner, corner, pressedPaint) else canvas.drawRoundRect(pill, corner, corner, pillPaint)
                     keyPaint.textSize = keyHeight * 0.30f
-                    canvas.drawText(modeLabel, pill.centerX(), pill.centerY() - (keyPaint.descent() + keyPaint.ascent()) / 2, keyPaint)
+                    val label = if (cjkMode) modeLabel else key.label
+                    canvas.drawText(label, pill.centerX(), pill.centerY() - (keyPaint.descent() + keyPaint.ascent()) / 2, keyPaint)
                 }
                 KeyKind.SYMBOLS_TOGGLE -> {
                     val pill = RectF(kr.draw.left + pad, kr.draw.top + pad, kr.draw.right - pad, kr.draw.bottom - pad)
@@ -363,18 +540,31 @@ class KeyboardView(context: Context) : View(context) {
                     val label = if (symbolsOn) "ABC" else "123"
                     canvas.drawText(label, pill.centerX(), pill.centerY() - (keyPaint.descent() + keyPaint.ascent()) / 2, keyPaint)
                 }
+                KeyKind.PAGE_TOGGLE -> {
+                    val pill = RectF(kr.draw.left + pad, kr.draw.top + pad, kr.draw.right - pad, kr.draw.bottom - pad)
+                    if (pressed) canvas.drawRoundRect(pill, corner, corner, pressedPaint) else canvas.drawRoundRect(pill, corner, corner, pillPaint)
+                    keyPaint.textSize = keyHeight * 0.24f
+                    canvas.drawText(key.label, pill.centerX(), pill.centerY() - (keyPaint.descent() + keyPaint.ascent()) / 2, keyPaint)
+                }
                 KeyKind.ENTER -> {
                     val pill = RectF(kr.draw.left + pad, kr.draw.top + pad, kr.draw.right - pad, kr.draw.bottom - pad)
                     if (pressed) canvas.drawRoundRect(pill, corner, corner, pressedPaint) else canvas.drawRoundRect(pill, corner, corner, accentPaint)
-                    enterPaint.textAlign = Paint.Align.CENTER
-                    canvas.drawText(enterIcon.glyph, pill.centerX(), pill.centerY() - (enterPaint.descent() + enterPaint.ascent()) / 2, enterPaint)
+                    drawIcon(canvas, enterIcon.res, pill.centerX(), pill.centerY(), keyHeight * 0.46f, 0xFFFFFFFF.toInt())
                 }
-                KeyKind.SHIFT, KeyKind.BACKSPACE, KeyKind.LANG -> {
+                KeyKind.SHIFT -> {
                     if (pressed) canvas.drawRoundRect(kr.draw, corner, corner, pressedPaint)
-                    val paint = if (key.kind == KeyKind.SHIFT && shift) iconPaint.apply { color = C_ACCENT_TEXT } else iconPaint
-                    paint.textSize = keyHeight * 0.46f
-                    canvas.drawText(key.label, kr.draw.centerX(), kr.draw.centerY() - (paint.descent() + paint.ascent()) / 2, paint)
-                    if (key.kind == KeyKind.SHIFT && shift) iconPaint.color = C_HINT
+                    drawIcon(canvas, R.drawable.ic_shift, kr.draw.centerX(), kr.draw.centerY(), keyHeight * 0.5f, if (shift) C_ACCENT_TEXT else C_HINT)
+                    if (shiftLock) {
+                        canvas.drawCircle(kr.draw.centerX(), kr.draw.centerY() + keyHeight * 0.26f, 3f * density, accentPaint)
+                    }
+                }
+                KeyKind.BACKSPACE -> {
+                    if (pressed) canvas.drawRoundRect(kr.draw, corner, corner, pressedPaint)
+                    drawIcon(canvas, R.drawable.ic_backspace, kr.draw.centerX(), kr.draw.centerY(), keyHeight * 0.5f, C_HINT)
+                }
+                KeyKind.LANG -> {
+                    if (pressed) canvas.drawRoundRect(kr.draw, corner, corner, pressedPaint)
+                    drawIcon(canvas, R.drawable.ic_globe, kr.draw.centerX(), kr.draw.centerY(), keyHeight * 0.46f, C_HINT)
                 }
             }
         }
@@ -403,13 +593,39 @@ class KeyboardView(context: Context) : View(context) {
         val id = event.getPointerId(event.actionIndex)
         val x = event.getX(event.actionIndex)
         val y = event.getY(event.actionIndex)
+        if (cjkMode && candidates.isNotEmpty() && micRect.contains(x, y)) {
+            // The strip chevron expands the full suggestion panel for the
+            // current code, so a forgotten or mistyped radical is recoverable.
+            tap()
+            toggleSuggestions()
+            return
+        }
+        if (suggestionsExpanded) {
+            hitCandidate(x, y)?.let { pointerCand[id] = it }
+            return
+        }
         hitKey(x, y)?.let { kr ->
             when (kr.key.kind) {
-                KeyKind.SHIFT -> listener?.onShift()
-                KeyKind.LANG -> listener?.onMode()
-                KeyKind.ENTER -> listener?.onEnter()
-                KeyKind.SYMBOLS_TOGGLE -> listener?.onSymbolsToggle()
-                else -> pointerKey[id] = kr
+                KeyKind.SHIFT -> { tap(); listener?.onShift() }
+                KeyKind.LANG -> { tap(); listener?.onMode() }
+                KeyKind.ENTER -> { tap(); listener?.onEnter() }
+                KeyKind.SYMBOLS_TOGGLE -> { tap(); listener?.onSymbolsToggle() }
+                KeyKind.PAGE_TOGGLE -> { tap(); symbolsPage = 1 - symbolsPage; layoutKeys(); invalidate() }
+                KeyKind.BACKSPACE -> {
+                    tap()
+                    listener?.onBackspace()
+                    startRepeat(kr)
+                    pointerKey[id] = kr
+                }
+                else -> {
+                    pointerKey[id] = kr
+                    if (kr.key.kind == KeyKind.CHAR) {
+                        clearLongPress()
+                        longPressKey = kr
+                        longPressPointer = id
+                        repeatHandler.postDelayed(longPressRunnable, 400)
+                    }
+                }
             }
             return
         }
@@ -418,8 +634,40 @@ class KeyboardView(context: Context) : View(context) {
             return
         }
         hitToolbar(x, y)?.let {
+            tap()
             listener?.onToolbar(it)
             return
+        }
+    }
+
+    // Delete fires on touch-down, then repeats while the finger stays on
+    // the key (Gboard timing: 350ms hold, then every 50ms).
+    private fun startRepeat(kr: KeyRect) {
+        stopRepeat()
+        val runnable = object : Runnable {
+            override fun run() {
+                if (pointerKey.containsValue(kr)) {
+                    listener?.onBackspace()
+                    repeatHandler.postDelayed(this, 50)
+                }
+            }
+        }
+        repeatRunnable = runnable
+        repeatHandler.postDelayed(runnable, 350)
+    }
+
+    private fun stopRepeat() {
+        repeatRunnable?.let { repeatHandler.removeCallbacks(it) }
+        repeatRunnable = null
+    }
+
+    // Expanded suggestions grid: plain cells on the keyboard surface, pressed
+    // cell highlighted; commits through the same candidate path as the strip.
+    private fun drawPanel(canvas: Canvas) {
+        for ((cand, rect) in panelRects) {
+            val pill = RectF(rect.left + gap / 2, rect.top, rect.right - gap / 2, rect.bottom)
+            canvas.drawRoundRect(pill, corner, corner, if (pointerCand.containsValue(cand)) pressedPaint else pillPaint)
+            canvas.drawText(cand.word, pill.centerX(), pill.centerY() - (candPaint.descent() + candPaint.ascent()) / 2, candPaint)
         }
     }
 
@@ -428,8 +676,9 @@ class KeyboardView(context: Context) : View(context) {
             val id = event.getPointerId(i)
             val x = event.getX(i)
             val y = event.getY(i)
-            val kr = hitKey(x, y)
+            val kr = if (suggestionsExpanded) null else hitKey(x, y)
             val cand = hitCandidate(x, y)
+            if (id == longPressPointer && kr !== longPressKey) clearLongPress()
             if (kr != null) {
                 if (pointerKey[id] !== kr) pointerKey[id] = kr
             } else {
@@ -449,14 +698,25 @@ class KeyboardView(context: Context) : View(context) {
         val id = event.getPointerId(idx)
         val kr = pointerKey.remove(id)
         val cand = pointerCand.remove(id)
+        val altFired = longPressAlt
+        val altKey = longPressKey
         if (event.actionMasked == MotionEvent.ACTION_UP) clearPointers()
         if (cand != null) {
+            tap()
             listener?.onCandidate(cand.word)
         } else if (kr != null) {
             when (kr.key.kind) {
-                KeyKind.CHAR -> listener?.onKey(kr.key.output)
-                KeyKind.SPACE -> listener?.onSpace()
-                KeyKind.BACKSPACE -> listener?.onBackspace()
+                KeyKind.CHAR -> {
+                    clearLongPress()
+                    tap()
+                    if (altFired != null && altKey === kr) {
+                        listener?.onAlt(altFired)
+                    } else {
+                        listener?.onKey(kr.key.output)
+                    }
+                }
+                KeyKind.SPACE -> { tap(); listener?.onSpace() }
+                KeyKind.BACKSPACE -> stopRepeat()
                 else -> Unit
             }
         }
@@ -464,16 +724,22 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun clearPointers() {
+        stopRepeat()
+        clearLongPress()
         pointerKey.clear()
         pointerCand.clear()
         invalidate()
     }
 
     private fun hitKey(x: Float, y: Float): KeyRect? = keyRects.firstOrNull { it.hit.contains(x, y) }
-    private fun hitCandidate(x: Float, y: Float): Candidate? = candRects.firstOrNull { it.second.contains(x, y) }?.first
+    private fun hitCandidate(x: Float, y: Float): Candidate? =
+        candRects.firstOrNull { it.second.contains(x, y) }?.first
+            ?: panelRects.firstOrNull { it.second.contains(x, y) }?.first
     private fun hitToolbar(x: Float, y: Float): ToolbarAction? {
         if (candidates.isNotEmpty()) {
-            return if (micRect.contains(x, y)) ToolbarAction.MIC else null
+            // In CJK the strip's right zone is the expand chevron, not mic.
+            if (!cjkMode && micRect.contains(x, y)) return ToolbarAction.MIC
+            return null
         }
         return toolbarRects.firstOrNull { it.second.contains(x, y) }?.first
     }

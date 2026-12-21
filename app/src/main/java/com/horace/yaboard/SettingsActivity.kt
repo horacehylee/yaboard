@@ -10,6 +10,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.content.SharedPreferences
 
 class SettingsActivity : Activity() {
 
@@ -33,6 +34,14 @@ class SettingsActivity : Activity() {
 
         val voiceStatus = TextView(this).apply { setPadding(0, pad, 0, pad) }
         val voicePrefs = getSharedPreferences("yaboard", MODE_PRIVATE)
+        val cjkButton = Button(this).apply {
+            text = "Chinese mode: ${cjkLabel(voicePrefs)}"
+            setOnClickListener {
+                val next = if (voicePrefs.getString("cjk", null) == "QUICK") "CJ3" else "QUICK"
+                voicePrefs.edit().putString("cjk", next).apply()
+                text = "Chinese mode: ${cjkLabel(voicePrefs)}"
+            }
+        }
         val cleanupButton = Button(this).apply {
             text = "Voice cleanup: ${VoiceCleanup.mode(voicePrefs).label}"
             setOnClickListener {
@@ -43,6 +52,26 @@ class SettingsActivity : Activity() {
                 }
                 voicePrefs.edit().putString("voice_cleanup", next.stored).apply()
                 text = "Voice cleanup: ${next.label}"
+            }
+        }
+        val retentionButton = Button(this).apply {
+            text = "Clipboard history: ${voicePrefs.getString("clip_days", "5")} days"
+            setOnClickListener {
+                val next = when (voicePrefs.getString("clip_days", "5")) {
+                    "1" -> "5"
+                    "5" -> "30"
+                    else -> "1"
+                }
+                voicePrefs.edit().putString("clip_days", next).apply()
+                text = "Clipboard history: $next days"
+            }
+        }
+        val captureButton = Button(this).apply {
+            text = "Clipboard capture: ${if (voicePrefs.getBoolean("clip_on", true)) "On" else "Off"}"
+            setOnClickListener {
+                val next = !voicePrefs.getBoolean("clip_on", true)
+                voicePrefs.edit().putBoolean("clip_on", next).apply()
+                text = "Clipboard capture: ${if (next) "On" else "Off"}"
             }
         }
 
@@ -61,6 +90,9 @@ class SettingsActivity : Activity() {
             addView(action("Download English voice model") {
                 downloadVoice(VoiceMode.ENGLISH, voiceStatus)
             })
+            addView(cjkButton)
+            addView(captureButton)
+            addView(retentionButton)
             addView(cleanupButton)
             addView(action("Switch keyboard") {
                 (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
@@ -101,4 +133,7 @@ class SettingsActivity : Activity() {
             text = label
             setOnClickListener { onClick() }
         }
+
+    private fun cjkLabel(prefs: SharedPreferences): String =
+        if (prefs.getString("cjk", null) == "QUICK") "Quick" else "Cangjie 3"
 }
