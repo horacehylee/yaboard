@@ -55,6 +55,7 @@ class ImeService : InputMethodService(), KeyboardListener {
 
     private val prefs by lazy { getSharedPreferences("yaboard", MODE_PRIVATE) }
     private val clipboardStore by lazy { ClipboardStore(prefs) }
+    private val learned by lazy { Learned.shared(this) }
 
     override fun onCreate() {
         super.onCreate()
@@ -211,6 +212,7 @@ class ImeService : InputMethodService(), KeyboardListener {
     override fun onDestroy() {
         voiceEngine?.release()
         voiceEngine = null
+        learned.flush()
         super.onDestroy()
     }
 
@@ -441,8 +443,6 @@ class ImeService : InputMethodService(), KeyboardListener {
         } else {
             commitCjk(word)
         }
-        val key = "pick:$word"
-        prefs.edit().putInt(key, prefs.getInt(key, 0) + 1).apply()
         clearBuffer()
         refreshCandidates()
     }
@@ -513,29 +513,51 @@ class ImeService : InputMethodService(), KeyboardListener {
         val query = buffer.toString().lowercase()
         candidates = when {
             buffer.isNotEmpty() -> when (mode) {
-                Mode.EN -> {
-                    val list = engine("english.tsv", typoTolerance = true).candidates(query, picked())
-                    val typed = displayWord(buffer.toString())
-                    if (typed.isNotEmpty() && list.firstOrNull()?.word != typed) {
-                        listOf(Candidate(typed, 1e9)) + list.filter { !it.word.equals(typed, true) }
-                    } else {
-                        list
-                    }
-                }
+                Mode.EN -> englishCandidates(query)
                 Mode.CANGJIE -> engine("cangjie3.tsv").candidates(query, picked())
                 Mode.QUICK -> engine("quick3.tsv").candidates(query, picked())
             }
-            mode.cjk && lastCommitted.isNotEmpty() ->
-                Predictions.forWord(lastCommitted).map { Candidate(it, 1.0) }
+            lastCommitted.isNotEmpty() -> nextChips()
             else -> emptyList()
         }
         keyboard?.setCandidates(candidates)
+    }
+
+    // English suggestions merge the static dictionary with the learned user
+    // dictionary; words typed or dictated before float up as they gain uses.
+    private fun englishCandidates(query: String): List<Candidate> {
+        val merged = HashMap<String, Candidate>()
+        for (c in engine("english.tsv", typoTolerance = true).candidates(query, picked())) {
+            merged[c.word.lowercase()] = c
+        }
+        for ((word, count) in learned.wordsStarting(query)) {
+            merged.putIfAbsent(word, Candidate(word, Learned.WORD_SCORE * count))
+        }
+        val typed = displayWord(buffer.toString())
+        val rest = merged.values.filter { !it.word.equals(typed, true) }.sortedByDescending { it.score }
+        return listOf(Candidate(typed, 1e9)) + rest
+    }
+
+    // After a commit the strip shows next-word chips: learned bigrams first,
+    // then the hand-curated Chinese predictions the store has not seen yet.
+    private fun nextChips(): List<Candidate> {
+        val chips = ArrayList<Candidate>()
+        for ((word, count) in learned.nextWords(lastCommitted)) {
+            chips.add(Candidate(word, if (mode.cjk) Learned.BIGRAM_SCORE * count else count.toDouble()))
+        }
+        if (mode.cjk) {
+            for (word in Predictions.forWord(lastCommitted)) {
+                if (chips.none { it.word == word }) chips.add(Candidate(word, 1.0))
+            }
+        }
+        return chips
     }
 
     // Commits a Chinese word directly (the code preview lives on the
     // keyboard's own row, never in the field) and arms next-word prediction.
     private fun commitCjk(word: String) {
         currentInputConnection?.commitText(word, 1)
+        learned.learnWord(word)
         lastCommitted = word
     }
 
@@ -558,6 +580,8 @@ class ImeService : InputMethodService(), KeyboardListener {
         ic.setComposingText(text, 1)
         ic.finishComposingText()
         if (trailingSpace) ic.commitText(" ", 1)
+        learned.learnWord(text)
+        lastCommitted = text.lowercase()
     }
 
     private fun picked(): Map<String, Int> {
@@ -630,11 +654,18 @@ class ImeService : InputMethodService(), KeyboardListener {
     private fun voiceFinal(text: String) {
         val cleaned = VoiceCleanup.clean(text, VoiceCleanup.mode(prefs), mode.cjk)
         if (cleaned.isEmpty()) return
-        currentInputConnection?.setComposingText(cleaned, 1)
+        // Learned phrases and words fix recurring recognition errors; the
+        // corrected text is what gets committed and learned.
+        val corrected = learned.correctVoice(cleaned, chinese = mode.cjk)
+        if (corrected.isEmpty()) return
+        currentInputConnection?.setComposingText(corrected, 1)
         currentInputConnection?.finishComposingText()
         // English dictation streams one final per pause; keep the words apart.
         if (!mode.cjk && !fieldEndsWithWhitespace()) currentInputConnection?.commitText(" ", 1)
-        keyboard?.setVoice(voiceActive, cleaned)
+        learned.learnVoice(corrected, chinese = mode.cjk)
+        if (!mode.cjk) lastCommitted = corrected.split(Regex("\\s+")).last().lowercase()
+        refreshCandidates()
+        keyboard?.setVoice(voiceActive, corrected)
     }
 
     /** Empty field or trailing whitespace already separates the next dictation run. */
