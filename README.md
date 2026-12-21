@@ -23,7 +23,7 @@ There is no account, no ad, and no analytics. RAM stays low because dictionaries
 
 ## Install
 
-1. Build: `.\gradlew.bat :app:assembleDebug` (needs JDK 17, an Android SDK with NDK for symbol stripping; `local.properties` or `ANDROID_HOME` must point at the SDK).
+1. Build: `.\gradlew.bat :app:assembleDebug` (needs JDK 17, `local.properties` or `ANDROID_HOME` must point at the SDK).
 2. Install `app/build/outputs/apk/debug/app-debug.apk`.
 3. Open YaBoard, tap "Enable keyboard", then "Grant microphone".
 4. Switch to YaBoard. The bottom-left pill toggles EN and your chosen Chinese mode (Cangjie 3 by default; pick Quick in YaBoard settings).
