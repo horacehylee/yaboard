@@ -31,6 +31,8 @@ interface KeyboardListener {
 class KeyboardView(context: Context) : View(context) {
 
     var listener: KeyboardListener? = null
+    // Off by default; ImeService mirrors the "haptics" setting each session.
+    var hapticsEnabled = false
 
     private var symbolsOn = false
     private var cjkMode = false
@@ -67,9 +69,12 @@ class KeyboardView(context: Context) : View(context) {
     private var repeatRunnable: Runnable? = null
     private val density = resources.displayMetrics.density
 
-    private val keyHeight = 46f * density
-    private val stripHeight = 48f * density
-    private val gap = 1.5f * density
+    // Key geometry matched to Gboard (52dp keys, 4dp row gap); the toolbar
+    // strip is slightly slimmer than Gboard's ~45dp and sits flush with the
+    // top of the keyboard surface.
+    private val keyHeight = 52f * density
+    private val stripHeight = 44f * density
+    private val gap = 4f * density
     private val pad = 7f * density
     private val corner = 10f * density
 
@@ -106,13 +111,15 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun calcHeight(): Int =
-        (pad * 2 + panelBlock() + stripHeight + 4 * keyHeight + 3 * gap).toInt()
+        (pad + panelBlock() + stripHeight + 4 * keyHeight + 3 * gap).toInt()
 
     // Expanded suggestions add two key-sized rows above the toolbar strip, so
     // the keyboard below never moves or resizes when the panel opens.
     private fun panelBlock(): Float = if (suggestionsExpanded) 2 * (keyHeight + gap) else 0f
 
-    private fun contentTop(): Float = pad + panelBlock()
+    // Toolbar starts flush at the surface top (Gboard style); the pad applies
+    // only to the bottom edge below the last key row.
+    private fun contentTop(): Float = panelBlock()
 
     private fun textPaints() {
         keyPaint.textSize = keyHeight * 0.40f
@@ -171,7 +178,7 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun tap() {
-        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if (hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
     }
 
     // Long-press alternates: digits on EN letter keys (their hints), the

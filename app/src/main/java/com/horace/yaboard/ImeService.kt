@@ -219,6 +219,7 @@ class ImeService : InputMethodService(), KeyboardListener {
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         closePanels()
+        keyboard?.hapticsEnabled = prefs.getBoolean("haptics", false)
         if (!restarting) {
             lastCommitted = ""
             clearBuffer()

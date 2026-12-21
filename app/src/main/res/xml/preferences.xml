@@ -20,6 +20,11 @@
             app:entryValues="@array/cjk_values"
             app:defaultValue="CJ3"
             app:useSimpleSummaryProvider="true" />
+        <SwitchPreferenceCompat
+            app:key="haptics"
+            app:title="Vibration"
+            app:summary="Vibrate on key press"
+            app:defaultValue="false" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="Voice input">
