@@ -23,6 +23,9 @@ android {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Sideloading convenience: sign release with the debug keystore like
+            // pagelet does. Swap for a real keystore before any store upload.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
