@@ -306,16 +306,21 @@ class KeyboardView(context: Context) : View(context) {
         if (width <= 0) return
         val top = contentTop()
         val bottom = contentTop() + stripHeight
-        // Four icons evenly distributed across the strip; the mic keeps the
-        // last slot so it stays rightmost in the toolbar, candidate and
-        // voice states alike (they all draw and hit-test via micRect).
-        val actions = ToolbarAction.entries.filter { it != ToolbarAction.BACK }
-        val inner = width - pad * 2
-        actions.forEachIndexed { i, action ->
-            val cx = pad + inner * (i + 0.5f) / actions.size
-            val rect = RectF(cx - stripHeight / 2, top, cx + stripHeight / 2, bottom)
-            toolbarRects.add(action to rect)
-            if (action == ToolbarAction.MIC) micRect.set(rect)
+        // Settings pinned left, mic pinned right, both with padding; emoji
+        // and clipboard split the middle span evenly. The chevron reuses
+        // micRect, so the expand control always sits where the mic does and
+        // nothing moves between the toolbar and candidate states.
+        micRect.set(width - pad - stripHeight, top, width - pad, bottom)
+        val spanLeft = pad + stripHeight
+        val span = width - pad - stripHeight - spanLeft
+        val slot = mapOf(
+            ToolbarAction.SETTINGS to pad + stripHeight / 2,
+            ToolbarAction.EMOJI to spanLeft + span * 0.25f,
+            ToolbarAction.CLIPBOARD to spanLeft + span * 0.75f,
+            ToolbarAction.MIC to micRect.centerX(),
+        )
+        for ((action, cx) in slot) {
+            toolbarRects.add(action to RectF(cx - stripHeight / 2, top, cx + stripHeight / 2, bottom))
         }
     }
 
