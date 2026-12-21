@@ -101,6 +101,22 @@ class ImeService : InputMethodService(), KeyboardListener {
         )
         // The band sits between the panels and the keyboard; the chip hangs
         // in it above the toolbar, Gboard style.
+        clipboardPanel = ClipboardPanel(
+            this,
+            clipboardStore,
+            prefs,
+            onPaste = { text ->
+                currentInputConnection?.commitText(text, 1)
+                closePanels()
+            },
+        ).apply { visibility = View.GONE }
+        root.addView(
+            clipboardPanel,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                PanelUi.dp(this, 300),
+            ),
+        )
         chipView = ComposeChipView(this)
         root.addView(
             chipView,
@@ -124,22 +140,6 @@ class ImeService : InputMethodService(), KeyboardListener {
         keyboard?.setMode(mode.label, mode.cjk)
         // Clipboard history is a floating sheet too: the keyboard and its
         // toolbar stay visible below with the clipboard button activated.
-        clipboardPanel = ClipboardPanel(
-            this,
-            clipboardStore,
-            prefs,
-            onPaste = { text ->
-                currentInputConnection?.commitText(text, 1)
-                closePanels()
-            },
-        ).apply { visibility = View.GONE }
-        root.addView(
-            clipboardPanel,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                PanelUi.dp(this, 300),
-            ),
-        )
         window?.window?.decorView?.setBackgroundColor(0)
         return root
     }
@@ -150,8 +150,28 @@ class ImeService : InputMethodService(), KeyboardListener {
     // only ends where the toolbar starts, not where the input view starts.
     override fun onComputeInsets(outInsets: Insets) {
         super.onComputeInsets(outInsets)
-        outInsets.contentTopInsets = chipBandHeight()
-        outInsets.visibleTopInsets = chipBandHeight()
+        // Band first; any open panel pushes the visible top up, and its row
+        // collapses the band entirely (chip hidden, panel flush with keys).
+        var contentTop = if (chipView?.visibility == View.VISIBLE) chipBandHeight() else 0
+        autofillRow?.takeIf { it.visibility == View.VISIBLE }?.let {
+            contentTop += if (it.height > 0) it.height else PanelUi.dp(this, 40)
+        }
+        emojiOverlay?.takeIf { it.visibility == View.VISIBLE }?.let {
+            contentTop += if (it.height > 0) it.height else PanelUi.dp(this, 200)
+        }
+        clipboardPanel?.takeIf { it.visibility == View.VISIBLE }?.let {
+            contentTop += PanelUi.dp(this, 300)
+        }
+        outInsets.contentTopInsets = contentTop
+        outInsets.visibleTopInsets = contentTop
+    }
+
+    // The chip band collapses while a panel is open so the sheet sits flush
+    // with the keyboard; the band only exists for the raw typing surface.
+    private fun updateChipVisibility() {
+        val panelOpen = emojiOverlay?.visibility == View.VISIBLE ||
+            clipboardPanel?.visibility == View.VISIBLE
+        chipView?.visibility = if (panelOpen) View.GONE else View.VISIBLE
     }
     override fun onWindowShown() {
         super.onWindowShown()
@@ -460,6 +480,7 @@ class ImeService : InputMethodService(), KeyboardListener {
         emojiOverlay?.reset()
         emojiOverlay?.visibility = View.VISIBLE
         keyboard?.setActiveToolbar(ToolbarAction.EMOJI)
+        updateChipVisibility()
         // Rebuild after the first layout pass: children added before the view
         // is attached can miss the initial draw on a cold IME process.
         emojiOverlay?.post { emojiOverlay?.refresh() }
@@ -472,6 +493,7 @@ class ImeService : InputMethodService(), KeyboardListener {
         emojiOverlay?.reset()
         keyboard?.setActiveToolbar(null)
         keyboard?.visibility = View.VISIBLE
+        updateChipVisibility()
     }
 
     private fun toggleClipboardSheet() {
@@ -484,6 +506,7 @@ class ImeService : InputMethodService(), KeyboardListener {
         clipboardPanel?.refresh()
         clipboardPanel?.visibility = View.VISIBLE
         keyboard?.setActiveToolbar(ToolbarAction.CLIPBOARD)
+        updateChipVisibility()
     }
 
     private fun refreshCandidates() {
