@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.YaBoard" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/yb_primary</item>
+        <item name="colorOnPrimary">@color/yb_on_primary</item>
+        <item name="colorPrimaryContainer">@color/yb_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/yb_on_primary_container</item>
+        <item name="preferenceTheme">@style/PreferenceThemeOverlay</item>
+        <item name="android:listSeparatorTextViewStyle">@style/Preference.YaBoard.CategoryHeader</item>
+    </style>
+
+    <!-- The legacy preference category layout paints titles through the
+         framework list-separator style (all caps, grey); restyle it to M3. -->
+    <style name="Preference.YaBoard.CategoryHeader" parent="android:Widget.Material.TextView">
+        <item name="android:textAppearance">?attr/textAppearanceTitleSmall</item>
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:background">@android:color/transparent</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingTop">24dp</item>
+        <item name="android:paddingBottom">4dp</item>
+    </style>
+</resources>

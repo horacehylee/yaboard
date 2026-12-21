@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="cjk_labels">
+        <item>Cangjie 3</item>
+        <item>Quick</item>
+    </string-array>
+    <string-array name="cjk_values">
+        <item>CJ3</item>
+        <item>QUICK</item>
+    </string-array>
+    <string-array name="cleanup_labels">
+        <item>Off</item>
+        <item>Hesitation words</item>
+        <item>Common fillers</item>
+    </string-array>
+    <string-array name="cleanup_values">
+        <item>off</item>
+        <item>conservative</item>
+        <item>aggressive</item>
+    </string-array>
+    <string-array name="clip_days_labels">
+        <item>1 day</item>
+        <item>5 days</item>
+        <item>30 days</item>
+    </string-array>
+    <string-array name="clip_days_values">
+        <item>1</item>
+        <item>5</item>
+        <item>30</item>
+    </string-array>
+</resources>

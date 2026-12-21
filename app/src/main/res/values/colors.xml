@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Pre-Android-12 fallback; Android 12+ replaces these with wallpaper colors. -->
+    <color name="yb_primary">#0B57D0</color>
+    <color name="yb_on_primary">#FFFFFF</color>
+    <color name="yb_primary_container">#D3E3FD</color>
+    <color name="yb_on_primary_container">#041E49</color>
+    <color name="yb_error">#B3261E</color>
+</resources>

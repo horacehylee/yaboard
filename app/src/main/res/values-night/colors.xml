@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="yb_primary">#A8C7FA</color>
+    <color name="yb_on_primary">#062E6F</color>
+    <color name="yb_primary_container">#0842A0</color>
+    <color name="yb_on_primary_container">#D3E3FD</color>
+    <color name="yb_error">#F2B8B5</color>
+</resources>

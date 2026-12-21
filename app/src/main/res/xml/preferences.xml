@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory app:title="Setup">
+        <Preference
+            app:key="mic"
+            app:title="Microphone"
+            app:summary="Needed for voice input" />
+        <Preference
+            app:key="switch_keyboard"
+            app:title="Switch keyboard"
+            app:summary="Pick YaBoard as the active keyboard" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Typing">
+        <ListPreference
+            app:key="cjk"
+            app:title="Chinese mode"
+            app:entries="@array/cjk_labels"
+            app:entryValues="@array/cjk_values"
+            app:defaultValue="CJ3"
+            app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Voice input">
+        <ListPreference
+            app:key="voice_cleanup"
+            app:title="Voice cleanup"
+            app:entries="@array/cleanup_labels"
+            app:entryValues="@array/cleanup_values"
+            app:defaultValue="conservative"
+            app:useSimpleSummaryProvider="true" />
+        <Preference
+            app:key="voice_model_cantonese"
+            app:title="Cantonese voice model"
+            app:summary="Not downloaded" />
+        <Preference
+            app:key="voice_model_english"
+            app:title="English voice model"
+            app:summary="Not downloaded" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Clipboard">
+        <SwitchPreferenceCompat
+            app:key="clip_on"
+            app:title="Clipboard capture"
+            app:summary="Save copied text to history"
+            app:defaultValue="true" />
+        <ListPreference
+            app:key="clip_days"
+            app:title="Clipboard history"
+            app:entries="@array/clip_days_labels"
+            app:entryValues="@array/clip_days_values"
+            app:defaultValue="5"
+            app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Learning">
+        <Preference
+            app:key="learned_words"
+            app:title="Learned words"
+            app:summary="0 words learned" />
+        <Preference
+            app:key="learned_phrases"
+            app:title="Learned phrases"
+            app:summary="0 phrases learned" />
+        <Preference
+            app:key="clear_learned"
+            app:title="Clear learned data"
+            app:summary="Forget every word, phrase and pair" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="About">
+        <Preference
+            app:key="version"
+            app:title="Version"
+            app:summary="0.1.0" />
+    </PreferenceCategory>
+</PreferenceScreen>

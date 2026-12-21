@@ -1,139 +1,232 @@
 package com.horace.yaboard
 
 import android.Manifest
-import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import android.content.SharedPreferences
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.preference.Preference
+import androidx.preference.PreferenceFragmentCompat
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
-class SettingsActivity : Activity() {
+class SettingsActivity : AppCompatActivity() {
+
+    private lateinit var setupCard: MaterialCardView
+    private lateinit var setupText: TextView
+    private lateinit var setupButton: MaterialButton
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val d = resources.displayMetrics.density
-        val pad = (16 * d).toInt()
-
-        val title = TextView(this).apply {
-            text = "YaBoard"
-            textSize = 24f
-            setPadding(0, 0, 0, pad)
+        setContentView(R.layout.activity_settings)
+        if (savedInstanceState == null) {
+            supportFragmentManager.beginTransaction()
+                .replace(R.id.settings_container, SettingsFragment())
+                .commit()
         }
-        val steps = TextView(this).apply {
-            text = """
-                1. Enable YaBoard in system keyboard settings.
-                2. Grant microphone for voice input.
-                3. Switch keyboard, then tap 粵 on the bottom row to type Jyutping.
-            """.trimIndent()
-        }
-
-        val voiceStatus = TextView(this).apply { setPadding(0, pad, 0, pad) }
-        val voicePrefs = getSharedPreferences("yaboard", MODE_PRIVATE)
-        val cjkButton = Button(this).apply {
-            text = "Chinese mode: ${cjkLabel(voicePrefs)}"
-            setOnClickListener {
-                val next = if (voicePrefs.getString("cjk", null) == "QUICK") "CJ3" else "QUICK"
-                voicePrefs.edit().putString("cjk", next).apply()
-                text = "Chinese mode: ${cjkLabel(voicePrefs)}"
-            }
-        }
-        val cleanupButton = Button(this).apply {
-            text = "Voice cleanup: ${VoiceCleanup.mode(voicePrefs).label}"
-            setOnClickListener {
-                val next = when (VoiceCleanup.mode(voicePrefs)) {
-                    VoiceCleanupMode.OFF -> VoiceCleanupMode.CONSERVATIVE
-                    VoiceCleanupMode.CONSERVATIVE -> VoiceCleanupMode.AGGRESSIVE
-                    VoiceCleanupMode.AGGRESSIVE -> VoiceCleanupMode.OFF
-                }
-                voicePrefs.edit().putString("voice_cleanup", next.stored).apply()
-                text = "Voice cleanup: ${next.label}"
-            }
-        }
-        val retentionButton = Button(this).apply {
-            text = "Clipboard history: ${voicePrefs.getString("clip_days", "5")} days"
-            setOnClickListener {
-                val next = when (voicePrefs.getString("clip_days", "5")) {
-                    "1" -> "5"
-                    "5" -> "30"
-                    else -> "1"
-                }
-                voicePrefs.edit().putString("clip_days", next).apply()
-                text = "Clipboard history: $next days"
-            }
-        }
-        val captureButton = Button(this).apply {
-            text = "Clipboard capture: ${if (voicePrefs.getBoolean("clip_on", true)) "On" else "Off"}"
-            setOnClickListener {
-                val next = !voicePrefs.getBoolean("clip_on", true)
-                voicePrefs.edit().putBoolean("clip_on", next).apply()
-                text = "Clipboard capture: ${if (next) "On" else "Off"}"
-            }
-        }
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-            addView(title)
-            addView(steps, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            addView(action("Enable keyboard") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) })
-            addView(action("Grant microphone") {
+        setupCard = findViewById(R.id.setup_card)
+        setupText = findViewById(R.id.setup_text)
+        setupButton = findViewById(R.id.setup_button)
+        setupButton.setOnClickListener {
+            if (!keyboardEnabled()) {
+                startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+            } else {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-            })
-            addView(action("Download Cantonese voice model") {
-                downloadVoice(VoiceMode.CANTONESE, voiceStatus)
-            })
-            addView(action("Download English voice model") {
-                downloadVoice(VoiceMode.ENGLISH, voiceStatus)
-            })
-            addView(cjkButton)
-            addView(captureButton)
-            addView(retentionButton)
-            addView(cleanupButton)
-            addView(action("Switch keyboard") {
-                (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
-            })
-            addView(voiceStatus)
+            }
         }
-        setContentView(root)
     }
 
-    private fun downloadVoice(mode: VoiceMode, status: TextView) {
-        val downloader = ModelDownloader(this)
-        if (downloader.isReady(mode)) {
-            status.text = "Model already downloaded."
+    override fun onResume() {
+        super.onResume()
+        refreshSetupCard()
+    }
+
+    private fun keyboardEnabled(): Boolean =
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
+            .enabledInputMethodList.any { it.packageName == packageName }
+
+    private fun micGranted(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    // Status-driven setup: the card lists only the missing step and hides
+    // itself once the keyboard is on and the microphone granted.
+    private fun refreshSetupCard() {
+        val keyboard = keyboardEnabled()
+        val mic = micGranted()
+        if (keyboard && mic) {
+            setupCard.visibility = View.GONE
             return
         }
-        status.text = "Downloading ${if (mode == VoiceMode.CANTONESE) "Cantonese" else "English"} model…"
-        Thread {
-            try {
-                downloader.download(mode) { done, total ->
-                    if (total > 0) {
-                        runOnUiThread {
-                            status.text = "Downloading %.1f / %.1f MB".format(done / 1048576.0, total / 1048576.0)
-                        }
-                    }
-                }
-                runOnUiThread { status.text = "Model downloaded." }
-            } catch (error: Exception) {
-                runOnUiThread {
-                    status.text = "Download failed: ${error.message}"
-                    Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
-                }
-            }
-        }.start()
+        setupCard.visibility = View.VISIBLE
+        setupText.text = if (!keyboard) {
+            "YaBoard is not turned on yet. Enable it in system keyboard settings to start typing."
+        } else {
+            "Voice input needs microphone access."
+        }
+        setupButton.text = if (!keyboard) "Open keyboard settings" else "Grant microphone"
     }
 
-    private fun action(label: String, onClick: () -> Unit): Button =
-        Button(this).apply {
-            text = label
-            setOnClickListener { onClick() }
+    class SettingsFragment : PreferenceFragmentCompat() {
+
+        private val downloading = HashSet<VoiceMode>()
+
+        override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+            // The IME reads its settings from the "yaboard" prefs file; keep that name.
+            preferenceManager.sharedPreferencesName = "yaboard"
+            setPreferencesFromResource(R.xml.preferences, rootKey)
+            // Rows without icons must not reserve invisible icon space; that
+            // phantom indent is the "everything drifted right" tell.
+            walk(preferenceScreen) { preference -> preference.isIconSpaceReserved = false }
+            try {
+                findPreference<Preference>("version")?.summary =
+                    requireContext().packageManager.getPackageInfo(requireContext().packageName, 0).versionName
+            } catch (_: PackageManager.NameNotFoundException) {
+            }
+            // A destructive row should read as destructive before the dialog appears.
+            // setTitle drops the assignment when TextUtils.equals sees the
+            // same content, so null the title out first or the color span
+            // never lands.
+            val clearRow = findPreference<Preference>("clear_learned")
+            val spanned = android.text.SpannableString("Clear learned data")
+            spanned.setSpan(
+                android.text.style.ForegroundColorSpan(
+                    androidx.core.content.ContextCompat.getColor(requireContext(), R.color.yb_error),
+                ),
+                0,
+                spanned.length,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            clearRow?.title = null
+            clearRow?.title = spanned
+
+            findPreference<Preference>("mic")?.setOnPreferenceClickListener {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+                true
+            }
+            findPreference<Preference>("switch_keyboard")?.setOnPreferenceClickListener {
+                (requireContext().getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+                    .showInputMethodPicker()
+                true
+            }
+            findPreference<Preference>("voice_model_cantonese")?.setOnPreferenceClickListener {
+                downloadVoice(it, VoiceMode.CANTONESE)
+                true
+            }
+            findPreference<Preference>("voice_model_english")?.setOnPreferenceClickListener {
+                downloadVoice(it, VoiceMode.ENGLISH)
+                true
+            }
+            findPreference<Preference>("learned_words")?.setOnPreferenceClickListener {
+                startActivity(LearnedListActivity.intent(requireContext(), words = true))
+                true
+            }
+            findPreference<Preference>("learned_phrases")?.setOnPreferenceClickListener {
+                startActivity(LearnedListActivity.intent(requireContext(), words = false))
+                true
+            }
+            findPreference<Preference>("clear_learned")?.setOnPreferenceClickListener {
+                confirmClear()
+                true
+            }
         }
 
-    private fun cjkLabel(prefs: SharedPreferences): String =
-        if (prefs.getString("cjk", null) == "QUICK") "Quick" else "Cangjie 3"
+        override fun onResume() {
+            super.onResume()
+            refreshRows()
+        }
+
+        override fun onRequestPermissionsResult(
+            requestCode: Int,
+            permissions: Array<out String>,
+            grantResults: IntArray,
+        ) {
+            super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+            refreshRows()
+        }
+
+        private fun refreshRows() {
+            val store = Learned.shared(requireContext())
+            findPreference<Preference>("mic")?.summary =
+                if (micGranted()) "Granted" else "Needed for voice input"
+            findPreference<Preference>("learned_words")?.summary =
+                "${store.allWords().size} words learned"
+            findPreference<Preference>("learned_phrases")?.summary =
+                "${store.allPhrases().size} phrases learned"
+            findPreference<Preference>("voice_model_cantonese")?.summary = modelSummary(VoiceMode.CANTONESE)
+            findPreference<Preference>("voice_model_english")?.summary = modelSummary(VoiceMode.ENGLISH)
+        }
+
+        private fun micGranted(): Boolean =
+            ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+
+        private fun modelSummary(mode: VoiceMode): String =
+            if (ModelDownloader(requireContext()).isReady(mode)) "Downloaded" else "Tap to download"
+
+        // The row itself is the download button; progress shows in the row
+        // summary instead of a detached status line.
+        private fun downloadVoice(pref: Preference, mode: VoiceMode) {
+            if (mode in downloading) return
+            val downloader = ModelDownloader(requireContext())
+            if (downloader.isReady(mode)) {
+                pref.summary = "Downloaded"
+                return
+            }
+            downloading += mode
+            pref.isEnabled = false
+            pref.summary = "Downloading…"
+            Thread {
+                try {
+                    downloader.download(mode) { done, total ->
+                        if (total > 0) {
+                            requireActivity().runOnUiThread {
+                                pref.summary = "Downloading %.1f / %.1f MB".format(done / 1048576.0, total / 1048576.0)
+                            }
+                        }
+                    }
+                    requireActivity().runOnUiThread { pref.summary = "Downloaded" }
+                } catch (error: Exception) {
+                    requireActivity().runOnUiThread {
+                        pref.summary = "Download failed. Tap to retry"
+                        Toast.makeText(requireContext(), "Download failed: ${error.message}", Toast.LENGTH_LONG).show()
+                    }
+                } finally {
+                    requireActivity().runOnUiThread {
+                        downloading -= mode
+                        pref.isEnabled = true
+                    }
+                }
+            }.start()
+        }
+
+        private fun confirmClear() {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Clear learned data")
+                .setMessage("Deletes every learned word, phrase and next-word pair. The keyboard starts learning from zero.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Clear") { _, _ ->
+                    Learned.shared(requireContext()).clearAll()
+                    Toast.makeText(requireContext(), "Learned data cleared", Toast.LENGTH_SHORT).show()
+                    refreshRows()
+                }
+                .show()
+        }
+
+        private fun walk(group: androidx.preference.PreferenceGroup, visit: (Preference) -> Unit) {
+            for (index in 0 until group.preferenceCount) {
+                val preference = group.getPreference(index)
+                visit(preference)
+                if (preference is androidx.preference.PreferenceGroup) walk(preference, visit)
+            }
+        }
+    }
 }
