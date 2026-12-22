@@ -22,6 +22,7 @@ import com.k2fsa.sherpa.onnx.SileroVadModelConfig
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.io.File
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.min
@@ -154,14 +155,14 @@ class VoiceEngine(
         val pcm = ShortArray(1_600)
         val samples = FloatArray(pcm.size)
         val speech = SpeechDetector(vad())
-        val silence = SilenceTimer(timeoutSeconds = 5f)
+        val silence = SilenceTimer(timeoutSeconds = 3f)
         try {
             while (!stopRequested.get() && id == recognitionId.get()) {
                 val count = audio.read(pcm, 0, pcm.size)
                 if (count <= 0) continue
                 for (index in 0 until count) samples[index] = pcm[index] / 32768f
-                reportLevel(samples, count)
                 val speaking = speech.isSpeech(samples, count)
+                reportLevel(samples, count, speaking)
                 if (silence.update(speaking, count)) stopRequested.set(true)
                 stream.acceptWaveform(samples, 16_000)
                 while (recognizer.isReady(stream)) recognizer.decode(stream)
@@ -190,59 +191,85 @@ class VoiceEngine(
     // Live preview re-decodes at most this much audio per tick, so a long
     // utterance costs seconds of decoding rather than the whole thing each
     // second; the pause and stop paths still decode the full buffer.
-    private val livePreviewSamples = 8 * 16_000
+    private val livePreviewSamples = 3 * 16_000
+    // Decoding runs off the audio loop: a long decode must never stall
+    // audio.read, or level reports stop and the waveform goes binary.
+    private val decodeExecutor = Executors.newSingleThreadExecutor()
+    private val liveDecodeInFlight = AtomicBoolean(false)
 
     private fun recognizeOffline(audio: AudioRecord, id: Int) {
         val recognizer = OfflineRecognizer(null, offlineConfig())
         val pcm = ShortArray(1_600)
         val samples = FloatArray(pcm.size)
         val speech = SpeechDetector(vad())
-        val silence = SilenceTimer(timeoutSeconds = 5f)
+        val silence = SilenceTimer(timeoutSeconds = 3f)
         val pause = SilenceTimer(timeoutSeconds = 0.7f)
+        var speechSinceDecode = false
         try {
             while (!stopRequested.get() && id == recognitionId.get()) {
                 val count = audio.read(pcm, 0, pcm.size)
                 if (count <= 0) continue
                 for (index in 0 until count) samples[index] = pcm[index] / 32768f
-                reportLevel(samples, count)
                 val speaking = speech.isSpeech(samples, count)
+                reportLevel(samples, count, speaking)
+                if (speaking) speechSinceDecode = true
                 if (silence.update(speaking, count)) stopRequested.set(true)
                 synchronized(pendingLock) {
                     for (index in 0 until count) pending.add(samples[index])
                 }
-                if (pending.size >= 16_000) decodePending(recognizer, live = true)
+                // Live preview only decodes once speech has actually been
+                // heard; silent mic seconds skip the ONNX decode entirely.
+                // One live preview in flight at a time; queued decodes lag
+                // behind real time anyway, so a newer snapshot wins.
+                if (speechSinceDecode &&
+                    pending.size >= 16_000 &&
+                    liveDecodeInFlight.compareAndSet(false, true)
+                ) {
+                    decodePending(recognizer, live = true)
+                    speechSinceDecode = false
+                }
                 if (pause.update(speaking, count)) {
                     pause.reset()
                     decodePending(recognizer, live = false)
                 }
             }
             decodePending(recognizer, live = false)
+            try {
+                // Drain queued decodes: the last sentence commits before the
+                // recognizer is released and dictation ends.
+                decodeExecutor.submit {}.get()
+            } catch (_: Exception) {
+            }
         } finally {
             recognizer.release()
         }
     }
 
-    /** Live decoding preserves the growing utterance; a pause consumes it. */
+    /** Queue the pending utterance for decoding. Decoding never runs on the
+     *  audio loop, so level reports keep their cadence for the waveform. */
     private fun decodePending(recognizer: OfflineRecognizer, live: Boolean) {
         val chunk = synchronized(pendingLock) {
+            if (pending.isEmpty()) return
             val from = if (live) (pending.size - livePreviewSamples).coerceAtLeast(0) else 0
             FloatArray(pending.size - from).also { result ->
                 for (index in from until pending.size) result[index - from] = pending[index]
-            }
+            }.also { if (!live) pending.clear() }
         }
-        if (chunk.isEmpty()) return
-        if (!live) synchronized(pendingLock) { pending.clear() }
-        val stream = recognizer.createStream()
-        try {
-            stream.acceptWaveform(chunk, 16_000)
-            recognizer.decode(stream)
-            val text = recognizer.getResult(stream).text.trim().takeIf { it.isNotEmpty() } ?: return
-            val normalized = normalizeRecognition(text)
-            onMainThread {
-                if (live) onPartial(normalized) else onFinal(normalized)
+        decodeExecutor.execute {
+            val stream = recognizer.createStream()
+            try {
+                stream.acceptWaveform(chunk, 16_000)
+                recognizer.decode(stream)
+                val text = recognizer.getResult(stream).text.trim().takeIf { it.isNotEmpty() }
+                    ?: return@execute
+                val normalized = normalizeRecognition(text)
+                onMainThread {
+                    if (live) onPartial(normalized) else onFinal(normalized)
+                }
+            } finally {
+                stream.release()
+                if (live) liveDecodeInFlight.set(false)
             }
-        } finally {
-            stream.release()
         }
     }
 
@@ -267,8 +294,16 @@ class VoiceEngine(
 
     private fun report(message: String) = onMainThread { onStatus(message) }
 
-    /** RMS of the newest mic window, normalized for the strip waveform. */
-    private fun reportLevel(samples: FloatArray, count: Int) {
+    /**
+     * RMS of the newest mic window for the strip waveform, gated by the VAD
+     * speech decision so ambient noise never paints bars; only actual
+     * speech shows, which is also what the 3s silence cutoff acts on.
+     */
+    private fun reportLevel(samples: FloatArray, count: Int, speaking: Boolean) {
+        if (!speaking) {
+            onMainThread { onLevel(0f) }
+            return
+        }
         var sum = 0f
         for (index in 0 until count) sum += samples[index] * samples[index]
         val level = min(1f, sqrt(sum / count) * 8f)
@@ -340,7 +375,7 @@ class VoiceEngine(
     }
 
     private class SilenceTimer(
-        private val timeoutSeconds: Float = 5f,
+        private val timeoutSeconds: Float = 3f,
     ) {
         private var silentSeconds = 0f
 

@@ -12,9 +12,8 @@ import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
-import kotlin.math.PI
 import kotlin.math.max
-import kotlin.math.sin
+import kotlin.math.min
 
 data class Candidate(val word: String, val score: Double)
 
@@ -71,7 +70,11 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
     private var voiceLevel = 0f
     private val voiceBackRect = RectF()
     private val voicePillRect = RectF()
-    private var voiceBars = FloatArray(0)
+    // Rolling amplitude history: one sample lands per 50ms tick, newest at
+    // voiceHead, drawn right to left so the timeline flows away from the mic.
+    private var voiceHistory = FloatArray(0)
+    private var voiceHead = 0
+    private var lastSampleAt = 0f
     // Last frame time of the ~20fps voice wave loop.
     private var lastVoiceFrame = 0L
     private var shiftLock = false
@@ -220,12 +223,18 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
 
     private fun clearLongPress() {
         repeatHandler.removeCallbacks(longPressRunnable)
+        if (longPressAlt != null) {
+            // The popup floats above its key: damage its band, not the whole
+            // surface. Bounds mirror drawLongPressPopup.
+            longPressKey?.draw?.let { r ->
+                val left = r.centerX() - keyHeight * 0.45f
+                val right = r.centerX() + keyHeight * 0.45f
+                invalidateRect(RectF(left, r.top - keyHeight * 0.8f - 6f * density, right, r.top))
+            }
+            longPressAlt = null
+        }
         longPressKey = null
         longPressPointer = -1
-        if (longPressAlt != null) {
-            longPressAlt = null
-            invalidate()
-        }
     }
 
     private fun drawLongPressPopup(canvas: Canvas) {
@@ -249,7 +258,10 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
     fun setVoice(active: Boolean, status: String) {
         voiceActive = active
         voiceStatus = status
-        if (!active) voiceListening = false
+        if (!active) {
+            voiceListening = false
+            voiceHistory = FloatArray(0)
+        }
         invalidateRect(stripRect())
     }
 
@@ -334,18 +346,18 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
         val rightZone = micRect.width()
         val left = pad + stripHeight
         val right = width - pad - rightZone - gap
-        // Gboard rule: equal cells, evenly spaced dividers; a word that cannot
-        // fit its cell shrinks the row until the remaining words fit (down to
-        // one full-width, centered suggestion).
-        var count = candidates.size
-        while (count > 1) {
-            val cellW = (right - left) / count
-            if (candidates.take(count).all { candPaint.measureText(it.word) <= cellW - pad }) break
-            count--
-        }
-        val cellW = (right - left) / count
-        candidates.take(count).forEachIndexed { i, cand ->
-            candRects.add(cand to RectF(left + cellW * i, top, left + cellW * (i + 1), bottom))
+        // Suggestions pack left in cells sized to their word, floored at the
+        // 48dp touch-target minimum so single-char candidates stay tappable;
+        // the first tap target never moves as candidates come and go, and
+        // overflow drops off the right. The first cell is always kept so a
+        // lone over-long word still shows.
+        var x = left
+        val minCell = 48f * density
+        for (cand in candidates) {
+            val w = maxOf(candPaint.measureText(cand.word) + pad * 2, minCell)
+            if (candRects.isNotEmpty() && x + w > right) break
+            candRects.add(cand to RectF(x, top, x + w, bottom))
+            x += w
         }
     }
 
@@ -355,22 +367,17 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
         if (width <= 0) return
         val top = contentTop()
         val bottom = contentTop() + stripHeight
-        // Settings pinned left, mic pinned right, both with padding; emoji
-        // and clipboard split the middle span evenly. The chevron reuses
-        // micRect, so the expand control always sits where the mic does and
-        // nothing moves between the toolbar and candidate states.
+        // Icons pack left in adjacent slots after the padding; mic pins the
+        // right edge. The chevron reuses micRect, so the expand control
+        // always sits where the mic does and nothing moves between the
+        // toolbar and candidate states.
         micRect.set(width - pad - stripHeight, top, width - pad, bottom)
-        val spanLeft = pad + stripHeight
-        val span = width - pad - stripHeight - spanLeft
-        val slot = mapOf(
-            ToolbarAction.SETTINGS to pad + stripHeight / 2,
-            ToolbarAction.EMOJI to spanLeft + span * 0.25f,
-            ToolbarAction.CLIPBOARD to spanLeft + span * 0.75f,
-            ToolbarAction.MIC to micRect.centerX(),
-        )
-        for ((action, cx) in slot) {
-            toolbarRects.add(action to RectF(cx - stripHeight / 2, top, cx + stripHeight / 2, bottom))
-        }
+        listOf(ToolbarAction.SETTINGS, ToolbarAction.EMOJI, ToolbarAction.CLIPBOARD)
+            .forEachIndexed { i, action ->
+                val cx = pad + stripHeight / 2 + i * stripHeight
+                toolbarRects.add(action to RectF(cx - stripHeight / 2, top, cx + stripHeight / 2, bottom))
+            }
+        toolbarRects.add(ToolbarAction.MIC to RectF(micRect.left, top, micRect.right, bottom))
     }
 
     // Expanded-suggestion panel: laid out below the strip in whole rows only,
@@ -438,11 +445,9 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
             for ((action, rect) in toolbarRects) {
                 val active = action == activeToolbar
                 if (active) {
-                    // Capsule wider than the square hit zone, clamped so the
-                    // leftmost item's pill never runs off-screen.
-                    val pill = RectF(rect.left - stripHeight * 0.4f, rect.top, rect.right + stripHeight * 0.4f, rect.bottom)
-                    pill.intersect(0f, rect.top, width.toFloat(), rect.bottom)
-                    canvas.drawRoundRect(pill, stripHeight / 2, stripHeight / 2, pressedPaint)
+                    // Slot-sized pill: the left-packed icons have no spare
+                    // span, so a wider highlight would bleed into neighbors.
+                    canvas.drawRoundRect(rect, stripHeight / 2, stripHeight / 2, pressedPaint)
                 }
                 drawIcon(
                     canvas,
@@ -499,7 +504,14 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
         val midY = contentTop() + stripHeight / 2
         voiceBackRect.set(pad, contentTop(), pad + stripHeight, contentTop() + stripHeight)
         drawIcon(canvas, R.drawable.ic_arrow_back, voiceBackRect.centerX(), midY, stripHeight * 0.46f, theme.hint)
-        if (voiceListening) drawVoiceWave(canvas, midY) else {
+        val pitch = 3f * density
+        // Listening fills the whole strip with the last 3 seconds of audio,
+        // matching the silence cutoff that ends dictation; status text is
+        // only for the non-dictating states (download, errors).
+        val count = ((micRect.left - gap - voiceBackRect.right - gap) / pitch).toInt()
+        if (voiceListening) {
+            drawVoiceWave(canvas, midY, pitch, count)
+        } else {
             val statusX = (voiceBackRect.right + micRect.left) / 2f
             canvas.drawText(voiceStatus, statusX, midY + candPaint.textSize / 3, candPaint)
         }
@@ -530,27 +542,54 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
         postInvalidateDelayed(delay, 0, top, width, top + stripHeight.toInt() + 1)
     }
 
-    // Waveform straight on the toolbar band: thin bars lerp toward a
-    // level-driven traveling-sine target each frame; the sin window fades
-    // the row out at both ends like the approved prototype.
-    private fun drawVoiceWave(canvas: Canvas, midY: Float) {
-        val pitch = 3f * density
-        val count = ((micRect.left - gap - voiceBackRect.right - gap) / pitch).toInt()
+    // Waveform straight on the toolbar band: a rolling timeline of amplitude
+    // samples, newest next to the mic pill and older bars flowing left;
+    // quiet samples collapse to the 2dp dot floor like the approved
+    // prototype.
+    private fun drawVoiceWave(canvas: Canvas, midY: Float, pitch: Float, count: Int) {
         if (count < 2) return
-        if (voiceBars.size != count) voiceBars = FloatArray(count) { 0.12f }
+        if (voiceHistory.size != count) {
+            voiceHistory = FloatArray(count)
+            voiceHead = 0
+        }
         wavePaint.color = theme.text
-        val time = SystemClock.uptimeMillis()
+        // Sample on a fixed schedule, not once per frame: the tick is
+        // 3s/count and a late frame catches up by pushing every tick it
+        // missed, so the ring always covers exactly the last 3 seconds no
+        // matter how fast or slow frames arrive.
+        val now = SystemClock.uptimeMillis()
+        val tickMs = 3_000f / count
+        var pushed = 0
+        while (now - lastSampleAt >= tickMs && pushed < count) {
+            val slot = (voiceHead + 1) % count
+            val prev = voiceHistory[slot]
+            voiceHistory[slot] = prev + (voiceLevel - prev) * 0.35f
+            voiceHead = slot
+            lastSampleAt += tickMs
+            pushed++
+        }
+        if (pushed == count) lastSampleAt = now.toFloat() // long stall: resync
         val maxHeight = stripHeight - 8f * density
         val barWidth = 2f * density
+        // 40dp alpha ramp at each end of the bar region, so the timeline
+        // dissolves into the back arrow and the mic pill instead of
+        // stopping hard.
+        val fadeWidth = 40f * density
+        val waveLeft = micRect.left - gap - count * pitch
+        val waveRight = micRect.left - gap
         for (index in 0 until count) {
-            val first = sin(index * 0.7f + time * 0.0021f)
-            val second = sin(index * 1.9f - time * 0.0013f)
-            val wobble = 0.6f * first * first + 0.4f * second * second
-            val target = 0.12f + 0.88f * voiceLevel * (0.15f + 0.85f * wobble)
-            voiceBars[index] += (target - voiceBars[index]) * 0.35f
-            wavePaint.alpha = (255 * max(0.06f, sin(PI.toFloat() * index / (count - 1)))).toInt()
-            val height = max(2f * density, voiceBars[index] * maxHeight)
-            val left = voiceBackRect.right + gap + index * pitch
+            val sample = voiceHistory[(voiceHead - (count - 1 - index) + 2 * count) % count]
+            // Exaggerate so speech vs silence reads at a glance: mid speech
+            // levels land above the halfway mark, quiet stays at the dot.
+            val visual = min(1f, sample * 1.8f)
+            val height = max(2f * density, visual * maxHeight)
+            val left = waveLeft + index * pitch
+            wavePaint.alpha =
+                (255 * minOf(
+                    1f,
+                    (left - waveLeft) / fadeWidth,
+                    (waveRight - left - barWidth) / fadeWidth,
+                ).coerceAtLeast(0f)).toInt()
             canvas.drawRoundRect(
                 left,
                 midY - height / 2f,
@@ -610,13 +649,16 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
                     val pill = RectF(kr.draw.left + pad, kr.draw.top + pad, kr.draw.right - pad, kr.draw.bottom - pad)
                     if (pressed) canvas.drawRoundRect(pill, corner, corner, pressedPaint) else canvas.drawRoundRect(pill, corner, corner, pillPaint)
                     keyPaint.textSize = keyHeight * 0.30f
-                    val label = if (cjkMode) modeLabel else key.label
+                    // Always the mode label (EN / 倉 / 速), consistent on
+                    // every keyboard page.
+                    val label = modeLabel
                     canvas.drawText(label, pill.centerX(), pill.centerY() - (keyPaint.descent() + keyPaint.ascent()) / 2, keyPaint)
                 }
                 KeyKind.SYMBOLS_TOGGLE -> {
                     val pill = RectF(kr.draw.left + pad, kr.draw.top + pad, kr.draw.right - pad, kr.draw.bottom - pad)
                     if (pressed) canvas.drawRoundRect(pill, corner, corner, pressedPaint) else canvas.drawRoundRect(pill, corner, corner, pillPaint)
-                    keyPaint.textSize = keyHeight * 0.32f
+                    // Label sits well inside the pill instead of touching its edges.
+                    keyPaint.textSize = keyHeight * 0.26f
                     val label = if (symbolsOn) "ABC" else "123"
                     canvas.drawText(label, pill.centerX(), pill.centerY() - (keyPaint.descent() + keyPaint.ascent()) / 2, keyPaint)
                 }
@@ -848,13 +890,18 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
         }
     }
 
+    // Every keystroke ends here: damage just the pressed keys and panel
+    // cells instead of repainting the whole surface on each touch release.
     private fun clearPointers() {
         stopRepeat()
         clearLongPress()
+        if (suggestionsExpanded && pointerCand.isNotEmpty()) {
+            invalidateRect(RectF(0f, contentTop(), width.toFloat(), contentTop() + panelBlock()))
+        }
+        for (kr in pointerKey.values) invalidateRect(kr.draw)
         pointerKey.clear()
         pointerCand.clear()
         committedKeys.clear()
-        invalidate()
     }
 
     private fun hitKey(x: Float, y: Float): KeyRect? = keyRects.firstOrNull { it.hit.contains(x, y) }

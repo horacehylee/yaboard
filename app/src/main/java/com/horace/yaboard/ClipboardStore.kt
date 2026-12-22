@@ -27,11 +27,12 @@ class ClipboardStore(private val prefs: SharedPreferences) {
         return out
     }
 
-    // Newest first; a re-copy refreshes the time and keeps the pin state.
-    fun add(text: String) {
-        val keptPin = load().firstOrNull { it.text == text }?.pinned ?: false
-        val rest = load().filter { it.text != text }
-        save(listOf(ClipItem(text, System.currentTimeMillis(), keptPin)) + rest)
+    // Newest first. Re-copying the newest clip is a no-op: window-show
+    // capture must not rewrite the store for an unchanged clipboard.
+    fun add(text: String): Boolean {
+        val merged = mergedClips(load(), text, System.currentTimeMillis()) ?: return false
+        save(merged)
+        return true
     }
 
     fun setPinned(text: String, pinned: Boolean) {
@@ -51,4 +52,11 @@ class ClipboardStore(private val prefs: SharedPreferences) {
         }
         prefs.edit().putString("clips", array.toString()).apply()
     }
+}
+
+/** Pure dedupe and pin-preservation rule, unit-testable without Android. */
+internal fun mergedClips(existing: List<ClipItem>, text: String, now: Long): List<ClipItem>? {
+    if (existing.firstOrNull()?.text == text) return null
+    val keptPin = existing.firstOrNull { it.text == text }?.pinned ?: false
+    return listOf(ClipItem(text, now, keptPin)) + existing.filter { it.text != text }
 }

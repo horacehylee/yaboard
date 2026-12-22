@@ -108,6 +108,7 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
         private const val MAX_PHRASES = 2000
         private const val MAX_WORDS = 5000
         private const val MAX_PHRASE_LENGTH = 80
+        private const val SAVE_DELAY_MS = 2000L
 
         @Volatile
         private var shared: Learned? = null
@@ -132,8 +133,14 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
     private val bigrams = HashMap<String, HashMap<String, Int>>()
     private val phrases = HashMap<String, Int>()
     private val lock = Any()
-    private val saver = Executors.newSingleThreadExecutor()
     private var savePending = false
+    private var wordsDirty = false
+    private var bigramsDirty = false
+    private var phrasesDirty = false
+    // Daemon so a pending debounced save never blocks JVM exit in tests.
+    private val saver = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "yaboard-learned-saver").apply { isDaemon = true }
+    }
 
     init {
         for ((key, value) in prefs.all) {
@@ -164,7 +171,10 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
                 // so a restart cannot resurrect them.
                 prefs.edit().remove("pick:$evicted").apply()
             }
+            wordsDirty = true
         }
+        // Persist per burst; without this a killed IME process loses counts.
+        scheduleSave()
     }
 
     fun learnBigram(prev: String, next: String) {
@@ -173,6 +183,7 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
         if (p.isEmpty() || n.isEmpty()) return
         synchronized(lock) {
             bump(bigrams.getOrPut(p) { HashMap() }, n, MAX_BIGRAMS_PER_PREV)
+            bigramsDirty = true
         }
         scheduleSave()
     }
@@ -180,7 +191,10 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
     fun learnPhrase(phrase: String) {
         val clean = LearnedText.sanitize(phrase)
         if (clean.isEmpty() || clean.length > MAX_PHRASE_LENGTH) return
-        synchronized(lock) { bump(phrases, clean, MAX_PHRASES) }
+        synchronized(lock) {
+            bump(phrases, clean, MAX_PHRASES)
+            phrasesDirty = true
+        }
         scheduleSave()
     }
 
@@ -211,8 +225,8 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
             .map { it.key to it.value }
     }
 
-    /** Snapshot of word counts driving PrefixEngine boosts. */
-    fun picks(): Map<String, Int> = synchronized(lock) { HashMap(words) }
+    /** Live count for one word; candidate boosts call this instead of copying the store. */
+    fun countOf(word: String): Int = synchronized(lock) { words[word.lowercase()] ?: 0 }
 
     /** Forgets a word and every learned pair that mentions it. */
     fun removeWord(word: String) {
@@ -222,6 +236,8 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
             words.remove(clean)
             bigrams.remove(clean)
             for (inner in bigrams.values) inner.remove(clean)
+            wordsDirty = true
+            bigramsDirty = true
         }
         prefs.edit().remove("pick:$clean").apply()
         scheduleSave()
@@ -237,6 +253,8 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
             val total = count + (words[target] ?: 0)
             words[target] = total
             renameBigramEntries(source, target)
+            wordsDirty = true
+            bigramsDirty = true
         }
         scheduleSave()
     }
@@ -244,7 +262,10 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
     fun removePhrase(phrase: String) {
         val clean = LearnedText.sanitize(phrase)
         if (clean.isEmpty()) return
-        synchronized(lock) { phrases.remove(clean) }
+        synchronized(lock) {
+            phrases.remove(clean)
+            phrasesDirty = true
+        }
         scheduleSave()
     }
 
@@ -255,6 +276,7 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
         synchronized(lock) {
             val count = phrases.remove(source) ?: return
             phrases[target] = (phrases[target] ?: 0) + count
+            phrasesDirty = true
         }
         scheduleSave()
     }
@@ -263,14 +285,20 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
     fun setWordCount(word: String, count: Int) {
         val clean = LearnedText.sanitize(word).lowercase()
         if (clean.isEmpty() || count <= 0) return
-        synchronized(lock) { words[clean] = count }
+        synchronized(lock) {
+            words[clean] = count
+            wordsDirty = true
+        }
         scheduleSave()
     }
 
     fun setPhraseCount(phrase: String, count: Int) {
         val clean = LearnedText.sanitize(phrase)
         if (clean.isEmpty() || count <= 0 || clean.length > MAX_PHRASE_LENGTH) return
-        synchronized(lock) { phrases[clean] = count }
+        synchronized(lock) {
+            phrases[clean] = count
+            phrasesDirty = true
+        }
         scheduleSave()
     }
 
@@ -285,6 +313,9 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
             words.clear()
             bigrams.clear()
             phrases.clear()
+            wordsDirty = true
+            bigramsDirty = true
+            phrasesDirty = true
         }
         flush()
     }
@@ -346,26 +377,38 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
         return null
     }
 
-    // One write per burst: while a flush is queued or running, mutations only
-    // flip the flag; the finished flush is followed by at most one more.
+    // One debounced write per burst: while a save is queued, mutations only
+    // flip dirty flags, and the flush serializes whatever is current.
     private fun scheduleSave() {
         synchronized(lock) {
             if (savePending) return
             savePending = true
         }
-        saver.execute { flush() }
+        saver.execute {
+            try {
+                Thread.sleep(SAVE_DELAY_MS)
+            } catch (_: InterruptedException) {
+            }
+            flush()
+        }
     }
 
-    /** Writes words, bigrams and phrases to disk immediately. Called on service shutdown. */
+    /** Writes mutated stores to disk immediately. Called on service shutdown. */
     fun flush() {
-        synchronized(lock) { savePending = false }
-        val wordSnapshot = synchronized(lock) { serializeWords() }
-        val bigramSnapshot = synchronized(lock) { serializeBigrams() }
-        val phraseSnapshot = synchronized(lock) { serializePhrases() }
-        dir.mkdirs()
-        wordsFile.writeText(wordSnapshot)
-        bigramFile.writeText(bigramSnapshot)
-        phraseFile.writeText(phraseSnapshot)
+        synchronized(lock) {
+            savePending = false
+            if (!wordsDirty && !bigramsDirty && !phrasesDirty) return
+            val wordSnapshot = if (wordsDirty) serializeWords() else null
+            val bigramSnapshot = if (bigramsDirty) serializeBigrams() else null
+            val phraseSnapshot = if (phrasesDirty) serializePhrases() else null
+            wordsDirty = false
+            bigramsDirty = false
+            phrasesDirty = false
+            dir.mkdirs()
+            wordSnapshot?.let { wordsFile.writeText(it) }
+            bigramSnapshot?.let { bigramFile.writeText(it) }
+            phraseSnapshot?.let { phraseFile.writeText(it) }
+        }
     }
 
     private fun serializeWords(): String = buildString {

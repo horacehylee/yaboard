@@ -9,6 +9,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.inputmethodservice.InputMethodService
 import android.os.Bundle
@@ -25,6 +27,7 @@ import android.view.inputmethod.InlineSuggestionsRequest
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.LinearLayout
 import android.widget.`inline`.InlinePresentationSpec
+import java.util.concurrent.Executors
 import java.util.concurrent.ConcurrentHashMap
 
 class ImeService : InputMethodService(), KeyboardListener {
@@ -56,6 +59,10 @@ class ImeService : InputMethodService(), KeyboardListener {
     private var voiceEngine: VoiceEngine? = null
     private var voiceActive = false
     private val engines = ConcurrentHashMap<String, PrefixEngine>()
+    // Typo refinement runs off the input thread; prefix hits stay synchronous.
+    private val candidateExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var refinementSeq = 0L
     private var appliedTheme: KeyboardTheme? = null
 
     private val prefs by lazy { getSharedPreferences("yaboard", MODE_PRIVATE) }
@@ -266,11 +273,13 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         }
         val text = clip.getItemAt(0).coerceToText(this)?.toString() ?: return
         if (text.isBlank()) return
-        clipboardStore.add(text)
-        if (clipboardPanel?.visibility == View.VISIBLE) clipboardPanel?.reload()
+        if (clipboardStore.add(text) && clipboardPanel?.visibility == View.VISIBLE) {
+            clipboardPanel?.reload()
+        }
     }
 
     override fun onDestroy() {
+        candidateExecutor.shutdownNow()
         voiceEngine?.release()
         voiceEngine = null
         learned.flush()
@@ -601,12 +610,20 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
     }
 
     private fun refreshCandidates() {
+        // Bumped on every refresh so a late refinement can never overwrite a
+        // newer strip state (next-word chips after a commit included).
+        refinementSeq += 1
         val query = buffer.toString().lowercase()
         candidates = when {
             buffer.isNotEmpty() -> when (mode) {
-                Mode.EN -> englishCandidates(query)
-                Mode.CANGJIE -> engine("cangjie3.tsv").candidates(query, picked())
-                Mode.QUICK -> engine("quick3.tsv").candidates(query, picked())
+                Mode.EN -> englishCandidates(
+                    query,
+                    learned::countOf,
+                    displayWord(buffer.toString()),
+                    typoScan = false,
+                ).also { scheduleTypoRefinement(query) }
+                Mode.CANGJIE -> engine("cangjie3.tsv").candidates(query, learned::countOf)
+                Mode.QUICK -> engine("quick3.tsv").candidates(query, learned::countOf)
             }
             lastCommitted.isNotEmpty() -> nextChips()
             else -> emptyList()
@@ -614,34 +631,57 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         keyboard?.setCandidates(candidates)
     }
 
+    // The full-dictionary typo scan is the one expensive lookup; it runs on a
+    // worker and lands on the strip only if this word is still being typed.
+    private fun scheduleTypoRefinement(query: String) {
+        if (query.length < 3) return // the scan never triggers below 3 characters
+        val seq = refinementSeq
+        val typed = displayWord(buffer.toString())
+        candidateExecutor.execute {
+            val refined = englishCandidates(query, learned::countOf, typed, typoScan = true)
+            mainHandler.post {
+                if (seq == refinementSeq) {
+                    candidates = refined
+                    keyboard?.setCandidates(refined)
+                }
+            }
+        }
+    }
+
     // English suggestions merge the static dictionary with the learned user
     // dictionary; words typed or dictated before float up as they gain uses.
-    private fun englishCandidates(query: String): List<Candidate> {
+    // The pick counts come through a live lookup so no store copy is made.
+    private fun englishCandidates(
+        query: String,
+        picked: (String) -> Int,
+        typed: String,
+        typoScan: Boolean,
+    ): List<Candidate> {
         val merged = HashMap<String, Candidate>()
-        for (c in engine("english.tsv", typoTolerance = true).candidates(query, picked())) {
+        for (c in engine("english.tsv", typoTolerance = true).candidates(query, picked, typoScan = typoScan)) {
             merged[c.word.lowercase()] = c
         }
         for ((word, count) in learned.wordsStarting(query)) {
             merged.putIfAbsent(word, Candidate(word, Learned.WORD_SCORE * count))
         }
-        val typed = displayWord(buffer.toString())
         val rest = merged.values.filter { !it.word.equals(typed, true) }.sortedByDescending { it.score }
         return listOf(Candidate(typed, 1e9)) + rest
     }
 
     // Space snaps a misspelled word to its best dictionary candidate; real
-    // words (static or learned) pass through untouched. Candidates already
-    // hold the ranked lookup from the last keystroke, so this costs nothing
-    // extra.
+    // words (static or learned) pass through untouched. The typo scan runs
+    // here, once per word, since the keystroke path no longer pays it.
     private fun autocorrect(typedRaw: String): String {
         val typed = typedRaw.lowercase()
         if (engine("english.tsv", typoTolerance = true).hasExact(typed)) return typedRaw
         if (learned.hasWord(typed)) return typedRaw
         val max = if (typed.length >= 6) 2 else 1
-        return candidates.drop(1).firstOrNull { c ->
-            c.word.lowercase() != typed &&
-                LearnedText.editDistanceWithin(typed, c.word.lowercase(), max) <= max
-        }?.word ?: typedRaw
+        return englishCandidates(typed, learned::countOf, typedRaw, typoScan = true)
+            .drop(1)
+            .firstOrNull { c ->
+                c.word.lowercase() != typed &&
+                    LearnedText.editDistanceWithin(typed, c.word.lowercase(), max) <= max
+            }?.word ?: typedRaw
     }
 
     // After a commit the strip shows next-word chips: learned bigrams first,
@@ -690,19 +730,11 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         lastCommitted = text.lowercase()
     }
 
-    private fun picked(): Map<String, Int> {
-        pickedCache?.let { return it }
-        return learned.picks().also { pickedCache = it }
-    }
-
-    private var pickedCache: Map<String, Int>? = null
-
     private fun clearBuffer() {
         if (mode == Mode.EN) currentInputConnection?.finishComposingText()
         buffer.setLength(0)
         capitalizeFirst = false
         candidates = emptyList()
-        pickedCache = null
         keyboard?.setCandidates(emptyList())
         chipView?.code = ""
     }

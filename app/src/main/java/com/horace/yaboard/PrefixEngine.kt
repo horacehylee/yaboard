@@ -31,7 +31,12 @@ class PrefixEngine(
         offsets = starts.toIntArray()
     }
 
-    fun candidates(input: String, picked: Map<String, Int>, limit: Int = 12): List<Candidate> {
+    fun candidates(
+        input: String,
+        picked: (String) -> Int,
+        limit: Int = 12,
+        typoScan: Boolean = true,
+    ): List<Candidate> {
         if (input.isEmpty()) return emptyList()
         val query = input.lowercase()
         val queries = linkedSetOf(query).apply {
@@ -54,7 +59,7 @@ class PrefixEngine(
         // runs when the prefix lookup came up thin; thick hit lists already
         // have better-ranked candidates and the scan would just burn the
         // keystroke's frame budget.
-        if (typoTolerance && query.length >= 3 && hits.size < 5) collectTypos(query, picked, hits)
+        if (typoTolerance && typoScan && query.length >= 3 && hits.size < 5) collectTypos(query, picked, hits)
         val exacts = ArrayList<Candidate>()
         val partials = ArrayList<Candidate>()
         for ((word, hit) in hits) {
@@ -75,7 +80,7 @@ class PrefixEngine(
 
     private class Hit(var score: Double, var exact: Boolean)
 
-    private fun collectRecord(start: Int, queryLen: Int, picked: Map<String, Int>, hits: HashMap<String, Hit>) {
+    private fun collectRecord(start: Int, queryLen: Int, picked: (String) -> Int, hits: HashMap<String, Hit>) {
         var end = start
         while (bytes[end] != '\n'.code.toByte()) end++
         var tab1 = start
@@ -85,7 +90,7 @@ class PrefixEngine(
         val weight = parseWeight(tab2 + 1, end)
         val exact = tab1 - start == queryLen
         val word = String(bytes, tab1 + 1, tab2 - tab1 - 1, Charsets.UTF_8)
-        val score = weight * (1.0 + 2.0 * (picked[word] ?: 0))
+        val score = weight * (1.0 + 2.0 * picked(word))
         val hit = hits[word]
         if (hit == null) {
             hits[word] = Hit(score, exact)
@@ -96,7 +101,7 @@ class PrefixEngine(
     }
 
     // Bounded edit-distance corrections so typos like "helo" surface "hello".
-    private fun collectTypos(query: String, picked: Map<String, Int>, hits: HashMap<String, Hit>) {
+    private fun collectTypos(query: String, picked: (String) -> Int, hits: HashMap<String, Hit>) {
         val max = if (query.length <= 4) 1 else 2
         for (off in offsets) {
             var end = off
@@ -115,7 +120,7 @@ class PrefixEngine(
             while (bytes[wt2] != '\t'.code.toByte()) wt2--
             val w = parseWeight(wt2 + 1, lineEnd)
             val word = String(bytes, tab1 + 1, wt2 - tab1 - 1, Charsets.UTF_8)
-            val score = w / (1.0 + 3.0 * d) * (1.0 + 2.0 * (picked[word] ?: 0))
+            val score = w / (1.0 + 3.0 * d) * (1.0 + 2.0 * picked(word))
             val hit = hits[word]
             if (hit == null) hits[word] = Hit(score, false) else if (score > hit.score) hit.score = score
         }

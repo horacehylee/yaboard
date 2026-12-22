@@ -48,10 +48,12 @@ object Layouts {
         ),
         Row(
             listOf(
-                Key("123", KeyKind.SYMBOLS_TOGGLE, weight = 1.1f),
+                // Edge keys match the Enter key so the bottom row is symmetric.
+                Key("123", KeyKind.SYMBOLS_TOGGLE, weight = 1.5f),
                 Key(",", KeyKind.CHAR, ",", weight = 0.9f),
                 Key("", KeyKind.LANG, weight = 0.9f),
-                Key("EN", KeyKind.SPACE, weight = 3.2f),
+                // Spacebar text comes from the mode label at draw time.
+                Key("", KeyKind.SPACE, weight = 3.2f),
                 Key(".", KeyKind.CHAR, ".", weight = 0.9f),
                 Key("", KeyKind.ENTER, weight = 1.5f),
             ),
@@ -60,12 +62,15 @@ object Layouts {
 
     fun symbols(): List<Row> = listOf(
         Row("1234567890".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
-        Row("@#$%-+()<>".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
+        // Gboard symbol page: 10 keys per row; row 3 keeps the 9-key shape
+        // of the letters keyboard so pages stop jumping when toggled.
+        // Displaced keys (straight quote, %, <, >, *) live on page two.
+        Row("@#\$_&-+()/".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
         Row(
             listOf(
                 Key("=\\<", KeyKind.PAGE_TOGGLE, weight = 1.3f),
-                Key("*", KeyKind.CHAR, "*"), Key("\"", KeyKind.CHAR, "\""),
-                Key("'", KeyKind.CHAR, "'"), Key(":", KeyKind.CHAR, ":"),
+                Key("'", KeyKind.CHAR, "'"), Key("“", KeyKind.CHAR, "“"),
+                Key("”", KeyKind.CHAR, "”"), Key(":", KeyKind.CHAR, ":"),
                 Key(";", KeyKind.CHAR, ";"), Key("!", KeyKind.CHAR, "!"),
                 Key("?", KeyKind.CHAR, "?"),
                 Key("", KeyKind.BACKSPACE, weight = 1.3f),
@@ -73,37 +78,40 @@ object Layouts {
         ),
         Row(
             listOf(
-                Key("ABC", KeyKind.SYMBOLS_TOGGLE, weight = 1.1f),
+                Key("ABC", KeyKind.SYMBOLS_TOGGLE, weight = 1.5f),
                 Key(",", KeyKind.CHAR, ",", weight = 0.9f),
                 Key("", KeyKind.LANG, weight = 0.9f),
-                Key("space", KeyKind.SPACE, weight = 3.2f),
+                Key("", KeyKind.SPACE, weight = 3.2f),
                 Key(".", KeyKind.CHAR, ".", weight = 0.9f),
                 Key("", KeyKind.ENTER, weight = 1.5f),
             ),
         ),
     )
 
-    // Second symbols page, reached through the "=\<" key on both pages.
+    // Second symbols page, reached through the "=\<" key on page one; its
+    // toggle reads "123" because it steps back to the numbers page.
+    // Gboard shape: page nav arrows "<" ">" replace "," "." on the bottom
+    // row; straight double quote is dropped (curly quotes cover both pages).
     fun symbolsExtra(): List<Row> = listOf(
-        Row("~`|•√π÷×¶∆".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
-        Row("£€¥^°=\\「」".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
+        Row("~`|•√π÷×*§".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
+        Row("£¢€¥^°=「」\\".map { Key(it.toString(), KeyKind.CHAR, it.toString()) }),
         Row(
             listOf(
-                Key("=\\<", KeyKind.PAGE_TOGGLE, weight = 1.3f),
-                Key(".", KeyKind.CHAR, "."), Key(",", KeyKind.CHAR, ","),
-                Key("?", KeyKind.CHAR, "?"), Key("!", KeyKind.CHAR, "!"),
-                Key("'", KeyKind.CHAR, "'"), Key("\"", KeyKind.CHAR, "\""),
-                Key(":", KeyKind.CHAR, ":"), Key(";", KeyKind.CHAR, ";"),
+                Key("123", KeyKind.PAGE_TOGGLE, weight = 1.3f),
+                Key("%", KeyKind.CHAR, "%"), Key("’", KeyKind.CHAR, "’"),
+                Key("‘", KeyKind.CHAR, "‘"), Key("™", KeyKind.CHAR, "™"),
+                Key("✓", KeyKind.CHAR, "✓"), Key("[", KeyKind.CHAR, "["),
+                Key("]", KeyKind.CHAR, "]"),
                 Key("", KeyKind.BACKSPACE, weight = 1.3f),
             ),
         ),
         Row(
             listOf(
-                Key("ABC", KeyKind.SYMBOLS_TOGGLE, weight = 1.1f),
-                Key(",", KeyKind.CHAR, ",", weight = 0.9f),
+                Key("ABC", KeyKind.SYMBOLS_TOGGLE, weight = 1.5f),
+                Key("<", KeyKind.CHAR, "<", weight = 0.9f),
                 Key("", KeyKind.LANG, weight = 0.9f),
-                Key("space", KeyKind.SPACE, weight = 3.2f),
-                Key(".", KeyKind.CHAR, ".", weight = 0.9f),
+                Key("", KeyKind.SPACE, weight = 3.2f),
+                Key(">", KeyKind.CHAR, ">", weight = 0.9f),
                 Key("", KeyKind.ENTER, weight = 1.5f),
             ),
         ),
