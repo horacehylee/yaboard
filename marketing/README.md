@@ -7,6 +7,7 @@
 | `icon-play-512.png` | Play Store icon: 512x512 full-bleed square, no transparency. |
 | `landing.html` | Self-contained landing page. Open directly in a browser. |
 | `store-listing.md` | Play Store title, descriptions, graphics notes, launch blurbs. |
+| `screenshots/` | Emulator captures used by the README: typing suggestions, Cangjie candidates, voice dictation bar, clipboard history, emoji sheet, learned words, theme picker. Captured on the `pagelet` AVD (1080x1920); keyboard shots are cropped to the keyboard region. |
 
 In-app icon files live under `app/src/main/res`:
 

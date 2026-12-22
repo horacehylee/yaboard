@@ -4,59 +4,62 @@
 
 # YaBoard
 
-The Android keyboard that learns your words as you use it, dictates offline, and keeps your clipboard and passwords to itself.
+YaBoard means "yet another keyboard". It is an Android keyboard that learns your words on the phone, dictates offline, and covers English and Traditional Chinese in one layout. No account, no ads, no analytics.
 
-Every keyboard claims to learn you. Most do it by sending your typing to a server. YaBoard learns on the phone: the words and phrases you type or dictate get boosted in the suggestion bar, and you can open the Learned words screen and read exactly what it picked up. Delete anything you don't like.
+## Why another keyboard
 
-Voice typing streams on device through sherpa-onnx, so it works in a tunnel, on a plane, or anywhere with no signal. English uses a small streaming zipformer; Cangjie/Quick dictation uses a Cantonese-first offline model that also understands Mandarin. Models download once, then never need the network again.
+The keyboard that ships with your phone learns by sending your typing to a server, and its best tricks stop working when the signal does. Voice typing dies in a tunnel or on a plane. Suggestions stop improving the moment the connection drops. Open-source keyboards keep everything local, but most ship no working voice input and thin Cangjie or Quick support.
 
-## Why install it
+YaBoard takes the middle path. Everything runs on the phone:
 
-- **It learns your words, locally.** Typing or dictating a word boosts its ranking for next time. The Learned words screen shows the list; nothing leaves the phone.
-- **Voice dictation that works offline.** Streaming recognition runs on device. Five seconds of silence stops it automatically, so you never hunt for the stop button.
-- **English and Traditional Chinese in one keyboard.** Keys show Cangjie radicals, Quick mode is one setting away, and output stays Traditional through a compact OpenCC pass. The bottom-left pill switches modes.
-- **A clipboard with a memory.** Copy anything while the keyboard is up and it lands in a Gboard-style history page: pin what matters, tap to paste, and unpinned items roll off after 1, 5, or 30 days, your choice.
-- **Emoji that keep up.** A floating emoji sheet with recents on top, category chips, and keyword filtering: type "laugh" or "confetti" to find the right one without scrolling.
-- **Passwords it never sees.** As an inline-autofill IME, YaBoard renders chips from your password manager (Bitwarden and friends). The manager draws the suggestion; YaBoard never touches the credentials.
+- **It learns your words, locally.** Words and phrases you type or dictate get boosted in the suggestion bar. The Learned words screen shows the full list, and you can delete anything you don't like.
+- **Voice dictation works offline.** Recognition streams through sherpa-onnx on the device. Five seconds of silence stops dictation automatically, so there is no stop button to hunt for.
+- **English and Traditional Chinese in one keyboard.** Keys show Cangjie radicals, Quick mode is one setting away, and output passes through a compact OpenCC dictionary to stay Traditional. The globe key at the bottom left toggles between English and Chinese; the pill on the space bar shows the active mode.
+- **A clipboard with a memory.** Copying while the keyboard is up lands in a Gboard-style history page. Pin what matters, tap to paste, and unpinned items roll off after 1, 5 (default), or 30 days.
+- **Emoji search that keeps up.** A floating emoji sheet with recents, category chips, and keyword filtering. Type "laugh" or "confetti" to find the right one without scrolling.
+- **Passwords it never sees.** YaBoard renders inline-autofill chips from your password manager (Bitwarden and friends). The manager draws the suggestion, so the keyboard never touches the credentials.
 
-There is no account, no ad, and no analytics. RAM stays low because dictionaries are memory-mapped: the keyboard holds roughly the dictionary file sizes, nothing more.
+Dictionaries are memory-mapped, so RAM stays close to the dictionary file sizes.
 
-## Install
+## Screenshots
+
+| | |
+|---|---|
+| ![Suggestions from a local dictionary while typing](marketing/screenshots/typing.png)<br>*Suggestions come from a local dictionary and your own usage.* | ![Cangjie keys with candidates](marketing/screenshots/cangjie.png)<br>*Cangjie 3 keys. Typing 人弓火 offers 你.* |
+| ![Offline dictation bar](marketing/screenshots/voice.png)<br>*Streaming dictation runs on the device, no network needed.* | ![Clipboard history page](marketing/screenshots/clipboard.png)<br>*Clipboard history with pinning, search, and expiry.* |
+| ![Emoji sheet with categories](marketing/screenshots/emoji.png)<br>*Emoji sheet with recents, category chips, and keyword search.* | ![Learned words screen](marketing/screenshots/learned.png)<br>*Every word the keyboard picked up, ready to inspect or delete.* |
+| ![Theme picker](marketing/screenshots/themes.png)<br>*Presets, a color grid, and custom accent themes.* | |
+
+## Build and install
 
 1. Build: `.\gradlew.bat :app:assembleDebug` (needs JDK 17, `local.properties` or `ANDROID_HOME` must point at the SDK).
-2. Install `app/build/outputs/apk/debug/app-debug.apk`.
+2. Install `app/build/outputs/apk/debug/yaboard-0.1.0-debug.apk`.
 3. Open YaBoard, tap "Enable keyboard", then "Grant microphone".
-4. Switch to YaBoard. The bottom-left pill toggles EN and your chosen Chinese mode (Cangjie 3 by default; pick Quick in YaBoard settings).
+4. Switch to YaBoard. Pick Quick instead of Cangjie 3 in YaBoard settings if you prefer it.
 
-Voice models download on first use into app-private storage; YaBoard settings can start those downloads explicitly.
+Voice models download on first use into app-private storage. YaBoard settings can start those downloads explicitly.
 
 ## How it works
 
-### Cantonese typing (Cangjie 3 / Quick)
-
-Keys show Cangjie radicals with their letters. Space picks the first candidate; tapping a candidate commits it and boosts its future ranking (stored locally). Mode choice persists across restarts.
-
 ### Dictionary
 
-`scripts/gen-cjk-en.ps1` rebuilds the dictionaries: Cangjie 3 from the ibus table, Quick derived as first+last code letter with common chars hand-weighted, English from google-10000. The engine memory-maps each file as raw bytes with an offset index, so RAM stays at roughly the file sizes.
+`scripts/gen-cjk-en.ps1` rebuilds the dictionaries: Cangjie 3 from the ibus table, Quick derived as first and last code letters with common characters hand-weighted, English from google-10000. The engine memory-maps each file as raw bytes with an offset index, so RAM stays at roughly the file sizes.
 
 ### Voice
 
-The mic button runs sherpa-onnx locally. English uses the small streaming zipformer. Cangjie/Quick uses the Cantonese-first offline Wenet model, which also recognizes Mandarin. Output passes through a compact OpenCC phrase and character dictionary to stay Traditional. Five seconds of silence stops dictation automatically.
-
-English words come out sentence-cased in both modes. "Voice replacements" in settings swaps words the model gets wrong for your own spelling (喺→係 and 啲→d ship by default); add a rule for any recurring mishearing.
+The mic button runs sherpa-onnx locally. English uses a small streaming zipformer. Cangjie and Quick mode uses the Cantonese-first offline Wenet model, which also recognizes Mandarin. Output passes through a compact OpenCC phrase and character dictionary to stay Traditional. English words come out sentence-cased in both modes. "Voice replacements" in settings swaps words the model gets wrong for your own spelling (two rules ship by default); add a rule for any recurring mishearing.
 
 ### Password autofill
 
-YaBoard is an inline-autofill IME (Android 11+). Set Bitwarden (or another password manager) as the system autofill service and enable its inline option; username and password suggestions then appear as chips in the strip above the keyboard. Suggestions are rendered by the password manager itself; YaBoard never sees or handles the credentials.
+YaBoard is an inline-autofill IME (Android 11+). Set Bitwarden (or another password manager) as the system autofill service and enable its inline option. Username and password suggestions then appear as chips in the strip above the keyboard. The password manager renders them, and YaBoard never sees or handles the credentials.
 
 ### Clipboard
 
-The toolbar clipboard icon opens a Gboard-style page: pinned items on top, recent below. Copying while the keyboard is visible captures text (the IME is the Android 10+ clipboard exemption; password-manager-flagged sensitive clips are skipped). Tap a row to paste, pin to keep it past retention, delete with the cross. Unpinned history rolls off after 1, 5 (default), or 30 days, choosable in YaBoard settings.
+The toolbar clipboard icon opens the history page: pinned items on top, recent below. Copying while the keyboard is visible captures text (the IME holds the Android 10+ clipboard exemption; password-manager-flagged sensitive clips are skipped). Tap a row to paste, pin to keep it past retention, delete with the cross. Unpinned history rolls off after 1, 5 (default), or 30 days.
 
 ### Emoji
 
-The toolbar smiley opens a floating emoji sheet above the keyboard (Gboard-style): Recent on top, category quick-jump chips, then a scrollable grid. Type with the keys to filter by keyword (laugh, confetti, cry); the cross clears the search, and tapping an emoji inserts it and records it under Recent. The smiley button toggles the sheet and shows an accent pill while it is open.
+The toolbar smiley opens a floating emoji sheet above the keyboard. Recent emoji sit on top, category chips jump between groups, and typing filters by keyword. Tapping an emoji inserts it and records it under Recent. The smiley button shows an accent pill while the sheet is open.
 
 ### Icon
 
