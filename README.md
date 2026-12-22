@@ -44,6 +44,8 @@ Keys show Cangjie radicals with their letters. Space picks the first candidate; 
 
 The mic button runs sherpa-onnx locally. English uses the small streaming zipformer. Cangjie/Quick uses the Cantonese-first offline Wenet model, which also recognizes Mandarin. Output passes through a compact OpenCC phrase and character dictionary to stay Traditional. Five seconds of silence stops dictation automatically.
 
+English words come out sentence-cased in both modes. "Voice replacements" in settings swaps words the model gets wrong for your own spelling (喺→係 and 啲→d ship by default); add a rule for any recurring mishearing.
+
 ### Password autofill
 
 YaBoard is an inline-autofill IME (Android 11+). Set Bitwarden (or another password manager) as the system autofill service and enable its inline option; username and password suggestions then appear as chips in the strip above the keyboard. Suggestions are rendered by the password manager itself; YaBoard never sees or handles the credentials.

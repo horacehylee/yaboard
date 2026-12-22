@@ -137,6 +137,10 @@ class SettingsActivity : AppCompatActivity() {
                 startActivity(LearnedListActivity.intent(requireContext(), words = false))
                 true
             }
+            findPreference<Preference>("voice_replacements")?.setOnPreferenceClickListener {
+                startActivity(VoiceReplacementsActivity.intent(requireContext()))
+                true
+            }
             findPreference<Preference>("clear_learned")?.setOnPreferenceClickListener {
                 confirmClear()
                 true
@@ -165,6 +169,8 @@ class SettingsActivity : AppCompatActivity() {
                 "${store.allWords().size} words learned"
             findPreference<Preference>("learned_phrases")?.summary =
                 "${store.allPhrases().size} phrases learned"
+            findPreference<Preference>("voice_replacements")?.summary =
+                "${VoiceReplacements.shared(requireContext()).all().size} rules"
             findPreference<Preference>("voice_model_cantonese")?.summary = modelSummary(VoiceMode.CANTONESE)
             findPreference<Preference>("voice_model_english")?.summary = modelSummary(VoiceMode.ENGLISH)
             findPreference<Preference>("theme")?.summary =

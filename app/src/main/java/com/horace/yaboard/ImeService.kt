@@ -60,6 +60,7 @@ class ImeService : InputMethodService(), KeyboardListener {
     private val prefs by lazy { getSharedPreferences("yaboard", MODE_PRIVATE) }
     private val clipboardStore by lazy { ClipboardStore(prefs) }
     private val learned by lazy { Learned.shared(this) }
+private val replacements by lazy { VoiceReplacements.shared(this) }
 
     override fun onCreate() {
         super.onCreate()
@@ -710,6 +711,7 @@ class ImeService : InputMethodService(), KeyboardListener {
                 this,
                 target,
                 onStatus = { text -> keyboard?.setVoice(voiceActive, text) },
+                onLevel = { level -> keyboard?.setVoiceLevel(level) },
                 onPartial = ::voicePartial,
                 onFinal = ::voiceFinal,
                 onStopped = ::voiceStopped,
@@ -727,18 +729,21 @@ class ImeService : InputMethodService(), KeyboardListener {
         if (!engine.ensureModel()) return
         voiceActive = true
         engine.start()
+        keyboard?.setVoiceListening(true)
     }
 
     private fun stopVoice() {
         voiceActive = false
         voiceEngine?.stop()
         currentInputConnection?.finishComposingText()
+        keyboard?.setVoiceListening(false)
         keyboard?.setVoice(false, "")
     }
 
     private fun voiceStopped() {
         voiceActive = false
         currentInputConnection?.finishComposingText()
+        keyboard?.setVoiceListening(false)
         keyboard?.setVoice(false, "")
     }
 
@@ -751,9 +756,10 @@ class ImeService : InputMethodService(), KeyboardListener {
     private fun voiceFinal(text: String) {
         val cleaned = VoiceCleanup.clean(text, VoiceCleanup.mode(prefs), mode.cjk)
         if (cleaned.isEmpty()) return
+        val replaced = replacements.apply(cleaned)
         // Learned phrases and words fix recurring recognition errors; the
         // corrected text is what gets committed and learned.
-        val corrected = learned.correctVoice(cleaned, chinese = mode.cjk)
+        val corrected = learned.correctVoice(replaced, chinese = mode.cjk)
         if (corrected.isEmpty()) return
         currentInputConnection?.setComposingText(corrected, 1)
         currentInputConnection?.finishComposingText()

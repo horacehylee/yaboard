@@ -24,6 +24,8 @@ import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.min
+import kotlin.math.sqrt
 
 /**
  * Owns microphone capture and sherpa-onnx recognition. Chinese uses the offline
@@ -34,6 +36,7 @@ class VoiceEngine(
     private val context: Context,
     val mode: VoiceMode,
     private val onStatus: (String) -> Unit,
+    private val onLevel: (Float) -> Unit,
     private val onPartial: (String) -> Unit,
     private val onFinal: (String) -> Unit,
     private val onStopped: () -> Unit,
@@ -155,6 +158,7 @@ class VoiceEngine(
                 val count = audio.read(pcm, 0, pcm.size)
                 if (count <= 0) continue
                 for (index in 0 until count) samples[index] = pcm[index] / 32768f
+                reportLevel(samples, count)
                 val speaking = speech.isSpeech(samples, count)
                 if (silence.update(speaking, count)) stopRequested.set(true)
                 stream.acceptWaveform(samples, 16_000)
@@ -195,6 +199,7 @@ class VoiceEngine(
                 val count = audio.read(pcm, 0, pcm.size)
                 if (count <= 0) continue
                 for (index in 0 until count) samples[index] = pcm[index] / 32768f
+                reportLevel(samples, count)
                 val speaking = speech.isSpeech(samples, count)
                 if (silence.update(speaking, count)) stopRequested.set(true)
                 synchronized(pendingLock) {
@@ -227,13 +232,9 @@ class VoiceEngine(
             stream.acceptWaveform(chunk, 16_000)
             recognizer.decode(stream)
             val text = recognizer.getResult(stream).text.trim().takeIf { it.isNotEmpty() } ?: return
-            val converted = TraditionalChinese.get(context).convert(text)
+            val normalized = normalizeRecognition(text)
             onMainThread {
-                if (live) {
-                    onPartial(converted)
-                } else {
-                    onFinal(converted)
-                }
+                if (live) onPartial(normalized) else onFinal(normalized)
             }
         } finally {
             stream.release()
@@ -253,12 +254,21 @@ class VoiceEngine(
         }
     }
 
-    /** Streaming English emits uppercase text; Cantonese needs simplified-to-traditional conversion. */
-    private fun normalizeRecognition(text: String): String =
-        if (mode == VoiceMode.ENGLISH) EnglishCasing.apply(text)
-        else TraditionalChinese.get(context).convert(text)
+    /** Both models emit uppercase English; Cantonese also converts to Traditional. */
+    private fun normalizeRecognition(text: String): String {
+        val converted = if (mode == VoiceMode.ENGLISH) text else TraditionalChinese.get(context).convert(text)
+        return EnglishCasing.apply(converted)
+    }
 
     private fun report(message: String) = onMainThread { onStatus(message) }
+
+    /** RMS of the newest mic window, normalized for the strip waveform. */
+    private fun reportLevel(samples: FloatArray, count: Int) {
+        var sum = 0f
+        for (index in 0 until count) sum += samples[index] * samples[index]
+        val level = min(1f, sqrt(sum / count) * 8f)
+        onMainThread { onLevel(level) }
+    }
 
     private fun onMainThread(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)

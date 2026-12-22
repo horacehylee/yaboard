@@ -12,6 +12,9 @@ import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.PI
+import kotlin.math.max
+import kotlin.math.sin
 
 data class Candidate(val word: String, val score: Double)
 
@@ -64,7 +67,10 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
     private val committedKeys = HashMap<Int, KeyRect>()
     private var voiceActive = false
     private var voiceStatus = ""
+    private var voiceListening = false
+    private var voiceLevel = 0f
     private val voiceBackRect = RectF()
+    private var voiceBars = FloatArray(0)
     private var shiftLock = false
     private var symbolsPage = 0
     private var longPressKey: KeyRect? = null
@@ -101,6 +107,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
         color = theme.hint
         textAlign = Paint.Align.CENTER
     }
+    private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dividerPaint = Paint().apply { color = theme.pressed; strokeWidth = density }
     private val underlinePaint = Paint().apply { color = theme.accentText }
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -239,6 +246,18 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
     fun setVoice(active: Boolean, status: String) {
         voiceActive = active
         voiceStatus = status
+        if (!active) voiceListening = false
+        invalidate()
+    }
+
+    /** Live mic level, 0..1; drives the waveform bars while listening. */
+    fun setVoiceLevel(level: Float) {
+        voiceLevel = level.coerceIn(0f, 1f)
+    }
+
+    /** Dictation is actually capturing: bars replace the status text. */
+    fun setVoiceListening(listening: Boolean) {
+        voiceListening = listening
         invalidate()
     }
 
@@ -476,7 +495,9 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
         voiceBackRect.set(pad, contentTop(), pad + stripHeight, contentTop() + stripHeight)
         drawIcon(canvas, R.drawable.ic_arrow_back, voiceBackRect.centerX(), midY, stripHeight * 0.46f, theme.hint)
         val statusX = (voiceBackRect.right + micRect.left) / 2f
-        canvas.drawText(voiceStatus, statusX, midY + candPaint.textSize / 3, candPaint)
+        if (voiceListening) drawVoiceWave(canvas, midY) else {
+            canvas.drawText(voiceStatus, statusX, midY + candPaint.textSize / 3, candPaint)
+        }
         // Breathing mic pill while dictation is running.
         val t = (SystemClock.uptimeMillis() % 900) / 900f
         val pulse = 0.6f + 0.4f * (0.5f + 0.5f * Math.sin(t * 2 * Math.PI).toFloat())
@@ -486,6 +507,40 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
         accentPaint.alpha = 255
         drawIcon(canvas, R.drawable.ic_mic, pill.centerX(), midY, stripHeight * 0.44f, theme.onAccent)
         postInvalidateOnAnimation()
+    }
+
+    // Waveform straight on the toolbar band: thin bars lerp toward a
+    // level-driven traveling-sine target each frame; the sin window fades
+    // the row out at both ends like the approved prototype.
+    private fun drawVoiceWave(canvas: Canvas, midY: Float) {
+        val pitch = 3f * density
+        val count = ((micRect.left - gap - voiceBackRect.right - gap) / pitch).toInt()
+        if (count < 2) return
+        if (voiceBars.size != count) voiceBars = FloatArray(count) { 0.12f }
+        wavePaint.color = theme.text
+        val time = SystemClock.uptimeMillis()
+        val maxHeight = stripHeight - 8f * density
+        val barWidth = 2f * density
+        for (index in 0 until count) {
+            val first = sin(index * 0.7f + time * 0.0021f)
+            val second = sin(index * 1.9f - time * 0.0013f)
+            val wobble = 0.6f * first * first + 0.4f * second * second
+            val target = 0.12f + 0.88f * voiceLevel * (0.15f + 0.85f * wobble)
+            voiceBars[index] += (target - voiceBars[index]) * 0.35f
+            wavePaint.alpha = (255 * max(0.06f, sin(PI.toFloat() * index / (count - 1)))).toInt()
+            val height = max(2f * density, voiceBars[index] * maxHeight)
+            val left = voiceBackRect.right + gap + index * pitch
+            canvas.drawRoundRect(
+                left,
+                midY - height / 2f,
+                left + barWidth,
+                midY + height / 2f,
+                density,
+                density,
+                wavePaint,
+            )
+        }
+        wavePaint.alpha = 255
     }
 
     private fun pressVoice(event: MotionEvent): Boolean {

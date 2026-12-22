@@ -5,4 +5,8 @@
     <string name="learned_title_phrases">Learned phrases</string>
     <string name="learned_empty_words">Words you type or dictate show up here.</string>
     <string name="learned_empty_phrases">Phrases you dictate show up here.</string>
+    <string name="replacements_title">Voice replacements</string>
+    <string name="replacements_add">Add</string>
+    <string name="replacements_arrow">→ %1$s</string>
+    <string name="replacements_empty">Rules that swap dictation words, like 喺 → 係. Tap Add to create one.</string>
 </resources>

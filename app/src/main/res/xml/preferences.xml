@@ -40,6 +40,10 @@
             app:defaultValue="conservative"
             app:useSimpleSummaryProvider="true" />
         <Preference
+            app:key="voice_replacements"
+            app:title="Voice replacements"
+            app:summary="Swap words the model gets wrong" />
+        <Preference
             app:key="voice_model_cantonese"
             app:title="Cantonese voice model"
             app:summary="Not downloaded" />

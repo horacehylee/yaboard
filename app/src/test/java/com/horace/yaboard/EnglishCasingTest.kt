@@ -24,4 +24,10 @@ class EnglishCasingTest {
     fun preservesCommonAcronyms() {
         assertEquals("Use the USB cable and CPU", EnglishCasing.apply("USE THE USB CABLE AND CPU"))
     }
+
+    @Test
+    fun mixedChineseTextGetsSentenceCasedLatin() {
+        assertEquals("你好 world", EnglishCasing.apply("你好 WORLD"))
+        assertEquals("Send the file 今日", EnglishCasing.apply("SEND THE FILE 今日"))
+    }
 }
