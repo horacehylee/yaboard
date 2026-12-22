@@ -52,6 +52,78 @@ foreach ($kv in $cjMap.GetEnumerator()) {
 }
 Sort-And-Write $cjWeighted (Join-Path $assets 'cangjie3.tsv')
 
+# Cangjie 3 phrases: rime-essay word frequencies keyed by the concatenated
+# per-character codes, so the composer can rank char chains against real
+# words. Essay is Traditional natively, so no s2t conversion runs here.
+# Only phrases at or above $minPhraseFreq make the asset: the long tail is
+# noise the composer's char chains already cover, and the frequency cut
+# keeps the APK small.
+$minPhraseFreq = 1000
+$essaySrc = Join-Path $env:TEMP 'essay.txt'
+if (-not (Test-Path $essaySrc)) {
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/rime/rime-essay/master/essay.txt' -OutFile $essaySrc
+}
+$charCode = @{}
+foreach ($kv in $cjMap.GetEnumerator()) {
+    $parts = $kv.Key -split '\|', 2
+    $w = $kv.Value - $parts[0].Length
+    if (-not $charCode.ContainsKey($parts[1]) -or $charCode[$parts[1]][0] -lt $w) {
+        $charCode[$parts[1]] = @($w, $parts[0])
+    }
+}
+$phraseMap = @{}
+foreach ($line in [IO.File]::ReadAllLines($essaySrc)) {
+    $f = $line -split "`t"
+    if ($f.Count -lt 2) { continue }
+    $word = $f[0].Trim()
+    if ($word.Length -lt 2 -or $word.Length -gt 4) { continue }
+    $freq = 0L
+    if (-not [long]::TryParse($f[1].Trim(), [ref]$freq) -or $freq -lt $minPhraseFreq) { continue }
+    $code = ''
+    $ok = $true
+    foreach ($ch in $word.ToCharArray()) {
+        $key = $ch.ToString()
+        if (-not $charCode.ContainsKey($key)) { $ok = $false; break }
+        $code += $charCode[$key][1]
+    }
+    if (-not $ok) { continue }
+    $w = [Math]::Min(100000.0, [Math]::Round($freq / 10.0))
+    $id = "$code|$word"
+    if (-not $phraseMap.ContainsKey($id) -or $phraseMap[$id] -lt $w) { $phraseMap[$id] = $w }
+}
+Sort-And-Write $phraseMap (Join-Path $assets 'cangjie3-phrases.tsv')
+
+# Cangjie 3 Cantonese phrases: CanCLID rime-cantonese word frequencies
+# (CC BY 4.0), Traditional Cantonese natively. Covers HK-only words the
+# mainland-flavored essay corpus misses, and single chars like 嘅 咗 啲
+# that ibus rates near zero, so they rank under their own codes.
+$cantoSrc = Join-Path $env:TEMP 'essay-cantonese.txt'
+if (-not (Test-Path $cantoSrc)) {
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/rime/rime-cantonese/master/essay-cantonese.txt' -OutFile $cantoSrc
+}
+$minCantoFreq = 1000
+$cantoMap = @{}
+foreach ($line in [IO.File]::ReadAllLines($cantoSrc)) {
+    $f = $line -split "`t"
+    if ($f.Count -lt 2) { continue }
+    $word = $f[0].Trim()
+    if ($word.Length -lt 1 -or $word.Length -gt 4) { continue }
+    $freq = 0L
+    if (-not [long]::TryParse($f[1].Trim(), [ref]$freq) -or $freq -lt $minCantoFreq) { continue }
+    $code = ''
+    $ok = $true
+    foreach ($ch in $word.ToCharArray()) {
+        $key = $ch.ToString()
+        if (-not $charCode.ContainsKey($key)) { $ok = $false; break }
+        $code += $charCode[$key][1]
+    }
+    if (-not $ok) { continue }
+    $w = [Math]::Min(100000.0, [Math]::Round($freq / 10.0))
+    $id = "$code|$word"
+    if (-not $cantoMap.ContainsKey($id) -or $cantoMap[$id] -lt $w) { $cantoMap[$id] = $w }
+}
+Sort-And-Write $cantoMap (Join-Path $assets 'cangjie3-cantonese.tsv')
+
 # Quick (速成): first + last code letter of each Cangjie3 entry.
 $quickMap = @{}
 $bestCode = @{}

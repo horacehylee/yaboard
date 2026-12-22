@@ -17,7 +17,7 @@ import android.view.View
 import kotlin.math.max
 import kotlin.math.min
 
-data class Candidate(val word: String, val score: Double)
+data class Candidate(val word: String, val score: Double, val consumed: Int = 0)
 
 interface KeyboardListener {
     fun onKey(output: String)

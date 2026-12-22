@@ -60,6 +60,18 @@ class ImeService : InputMethodService(), KeyboardListener {
     private var voiceActive = false
     private var voicePreparing = false
     private val engines = ConcurrentHashMap<String, PrefixEngine>()
+    // Composes Gboard-style phrase candidates for the Cangjie code buffer.
+    private val cangjieComposer by lazy {
+        CangjieComposer(
+            chars = engine("cangjie3.tsv", typoTolerance = true),
+            phrases = listOf(
+                engine("cangjie3-phrases.tsv"),
+                engine("cangjie3-cantonese.tsv"),
+            ),
+            picked = learned::countOf,
+            typed = learned::typedCount,
+        )
+    }
     // Typo refinement runs off the input thread; prefix hits stay synchronous.
     private val candidateExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -84,8 +96,12 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
             learned
             when (mode) {
                 Mode.EN -> engine("english.tsv", typoTolerance = true)
-                Mode.CANGJIE -> engine("cangjie3.tsv")
+                Mode.CANGJIE -> engine("cangjie3.tsv", typoTolerance = true)
                 Mode.QUICK -> engine("quick3.tsv")
+            }
+            if (mode.cjk) {
+                engine("cangjie3-phrases.tsv")
+                engine("cangjie3-cantonese.tsv")
             }
         }.start()
     }
@@ -497,9 +513,11 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
                 clearBuffer()
             }
             buffer.isNotEmpty() -> {
-                val word = candidates.firstOrNull()?.word ?: buffer.toString()
-                commitCjk(word)
-                clearBuffer()
+                val top = candidates.firstOrNull()
+                commitCjk(
+                    top?.word ?: buffer.toString(),
+                    top?.consumed?.takeIf { it > 0 } ?: buffer.length,
+                )
             }
             else -> currentInputConnection?.commitText(" ", 1)
         }
@@ -540,10 +558,12 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         lastCorrection = null
         if (mode == Mode.EN) {
             commitFinal(displayWord(word), trailingSpace = true)
+            clearBuffer()
         } else {
-            commitCjk(word)
+            val consumed = candidates.firstOrNull { it.word == word }?.consumed?.takeIf { it > 0 }
+                ?: buffer.length
+            commitCjk(word, consumed)
         }
-        clearBuffer()
         refreshCandidates()
     }
 
@@ -623,7 +643,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
                     displayWord(buffer.toString()),
                     typoScan = false,
                 ).also { scheduleTypoRefinement(query) }
-                Mode.CANGJIE -> engine("cangjie3.tsv").candidates(query, learned::countOf)
+                Mode.CANGJIE -> cangjieComposer.candidates(query)
                 Mode.QUICK -> engine("quick3.tsv").candidates(query, learned::countOf)
             }
             lastCommitted.isNotEmpty() -> nextChips()
@@ -700,12 +720,25 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         return chips
     }
 
-    // Commits a Chinese word directly (the code preview lives on the
-    // keyboard's own row, never in the field) and arms next-word prediction.
-    private fun commitCjk(word: String) {
+    // Commits a Chinese composition (phrase or char chain), learns the
+    // adjacent char pairs for next-word chips and, on a full code, the combo
+    // itself. Codes the candidate did not consume keep composing, Gboard
+    // style. The code preview lives on the keyboard's own row, never in
+    // the field.
+    private fun commitCjk(word: String, consumed: Int) {
         currentInputConnection?.commitText(word, 1)
         learned.learnWord(word)
+        for (i in 0 until word.length - 1) {
+            learned.learnBigram(word[i].toString(), word[i + 1].toString())
+        }
         lastCommitted = word
+        val take = consumed.coerceAtMost(buffer.length)
+        val code = buffer.take(take).toString()
+        if (take == buffer.length) learned.learnTyped(code, word)
+        buffer.delete(0, take)
+        if (buffer.isEmpty()) clearBuffer() else {
+            chipView?.code = buffer.map { Layouts.radicals[it] ?: it }.joinToString("")
+        }
     }
 
     private fun engine(asset: String, maxKeyLength: Int = 0, typoTolerance: Boolean = false): PrefixEngine =

@@ -2,24 +2,38 @@ package com.horace.yaboard
 
 import android.content.Context
 
+// Record scans run to '\n'; inline tables need the same trailing newline the
+// generated asset files always have, and blank content must stay table-less.
+private fun tableBytes(content: String): ByteArray = when {
+    content.isBlank() -> ByteArray(0)
+    content.endsWith("\n") -> content.toByteArray(Charsets.UTF_8)
+    else -> "$content\n".toByteArray(Charsets.UTF_8)
+}
+
 /**
  * Prefix lookup over a pre-sorted TSV (key, word, weight) kept as raw UTF-8
  * bytes with an offset index, so memory cost is the file size plus one int
  * per record. Exact matches outrank prefixes; ties prefer shorter words.
  */
 class PrefixEngine(
-    context: Context,
-    assetName: String,
+    content: ByteArray,
     private val fuzzy: Boolean = false,
     private val maxKeyLength: Int = 0, // 0 = no limit
     private val typoTolerance: Boolean = false,
 ) {
 
+    constructor(context: Context, assetName: String, maxKeyLength: Int = 0, typoTolerance: Boolean = false) :
+        this(context.assets.open(assetName).readBytes(), maxKeyLength = maxKeyLength, typoTolerance = typoTolerance)
+
+    /** Test-friendly constructor over inline TSV content. */
+    constructor(content: String, maxKeyLength: Int = 0, typoTolerance: Boolean = false) :
+        this(tableBytes(content), maxKeyLength = maxKeyLength, typoTolerance = typoTolerance)
+
     private val bytes: ByteArray
     private val offsets: IntArray
 
     init {
-        bytes = context.assets.open(assetName).readBytes()
+        bytes = content
         val starts = ArrayList<Int>()
         var i = 0
         while (i < bytes.size) {
@@ -69,6 +83,32 @@ class PrefixEngine(
         exacts.sortWith(order)
         partials.sortWith(order)
         return (exacts + partials).take(limit)
+    }
+
+    /** Candidates from records whose key equals the query exactly (phrase keys). */
+    fun exactWords(query: String, picked: (String) -> Int, limit: Int = 12): List<Candidate> {
+        val qb = query.lowercase().toByteArray(Charsets.UTF_8)
+        val hits = HashMap<String, Hit>()
+        var i = lowerBound(qb)
+        while (i < offsets.size && compareKey(offsets[i], qb) == 0) {
+            collectRecord(offsets[i], qb.size, picked, hits)
+            i++
+        }
+        return hits.map { Candidate(it.key, it.value.score) }
+            .sortedWith(compareByDescending<Candidate> { it.score }.thenBy { it.word.length })
+            .take(limit)
+    }
+
+    /** Weight of the best record whose key equals the query exactly, or null. */
+    fun weightOf(key: String): Double? {
+        val kb = key.lowercase().toByteArray(Charsets.UTF_8)
+        var i = lowerBound(kb)
+        var best: Double? = null
+        while (i < offsets.size && compareKey(offsets[i], kb) == 0) {
+            best = maxOf(best ?: 0.0, recordWeight(offsets[i]))
+            i++
+        }
+        return best
     }
 
     /** True when a record key equals the query exactly (autocorrect guard). */
@@ -182,6 +222,15 @@ class PrefixEngine(
         var end = recordStart
         while (bytes[end] != '\t'.code.toByte() && end < bytes.size) end++
         return end - recordStart
+    }
+
+    /** Raw dictionary weight of the record starting at [recordStart]. */
+    private fun recordWeight(recordStart: Int): Double {
+        var end = recordStart
+        while (bytes[end] != '\n'.code.toByte()) end++
+        var tab2 = end - 1
+        while (bytes[tab2] != '\t'.code.toByte()) tab2--
+        return parseWeight(tab2 + 1, end).toDouble()
     }
 
     private fun parseWeight(from: Int, to: Int): Int {

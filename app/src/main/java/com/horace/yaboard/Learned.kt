@@ -107,6 +107,7 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
         private const val MAX_BIGRAMS_PER_PREV = 50
         private const val MAX_PHRASES = 2000
         private const val MAX_WORDS = 5000
+        private const val MAX_TYPED_PER_CODE = 50
         private const val MAX_PHRASE_LENGTH = 80
         private const val SAVE_DELAY_MS = 2000L
 
@@ -128,15 +129,18 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
     private val bigramFile = File(dir, "bigrams.tsv")
     private val phraseFile = File(dir, "phrases.tsv")
     private val wordsFile = File(dir, "words.tsv")
+    private val typedFile = File(dir, "typed.tsv")
 
     private val words = HashMap<String, Int>()
     private val bigrams = HashMap<String, HashMap<String, Int>>()
     private val phrases = HashMap<String, Int>()
+    private val typed = HashMap<String, HashMap<String, Int>>()
     private val lock = Any()
     private var savePending = false
     private var wordsDirty = false
     private var bigramsDirty = false
     private var phrasesDirty = false
+    private var typedDirty = false
     // Daemon so a pending debounced save never blocks JVM exit in tests.
     private val saver = Executors.newSingleThreadExecutor { r ->
         Thread(r, "yaboard-learned-saver").apply { isDaemon = true }
@@ -154,6 +158,9 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
             }
             for (parts in lines(bigramFile)) if (parts.size == 3) {
                 parts[2].toIntOrNull()?.let { bigrams.getOrPut(parts[0]) { HashMap() }[parts[1]] = it }
+            }
+            for (parts in lines(typedFile)) if (parts.size == 3) {
+                parts[2].toIntOrNull()?.let { typed.getOrPut(parts[0]) { HashMap() }[parts[1]] = it }
             }
             for (parts in lines(phraseFile)) if (parts.size == 2) {
                 parts[1].toIntOrNull()?.let { phrases[parts[0]] = it }
@@ -236,8 +243,10 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
             words.remove(clean)
             bigrams.remove(clean)
             for (inner in bigrams.values) inner.remove(clean)
+            removeTypedEntries(clean)
             wordsDirty = true
             bigramsDirty = true
+            typedDirty = true
         }
         prefs.edit().remove("pick:$clean").apply()
         scheduleSave()
@@ -253,8 +262,10 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
             val total = count + (words[target] ?: 0)
             words[target] = total
             renameBigramEntries(source, target)
+            renameTypedEntries(source, target)
             wordsDirty = true
             bigramsDirty = true
+            typedDirty = true
         }
         scheduleSave()
     }
@@ -302,7 +313,7 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
         scheduleSave()
     }
 
-    /** Wipes every learned word, pair and phrase. */
+    /** Wipes every learned word, pair, phrase and typed combo. */
     fun clearAll() {
         val editor = prefs.edit()
         for (key in prefs.all.keys) {
@@ -313,9 +324,11 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
             words.clear()
             bigrams.clear()
             phrases.clear()
+            typed.clear()
             wordsDirty = true
             bigramsDirty = true
             phrasesDirty = true
+            typedDirty = true
         }
         flush()
     }
@@ -331,6 +344,20 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
         }
     }
 
+    /** Typed combos are word-keyed; removals and renames sweep them too. */
+    private fun removeTypedEntries(word: String) {
+        for (nexts in typed.values) nexts.remove(word)
+        typed.entries.removeAll { it.value.isEmpty() }
+    }
+
+    private fun renameTypedEntries(from: String, to: String) {
+        for (nexts in typed.values) {
+            nexts.remove(from)?.let { moved ->
+                nexts[to] = (nexts[to] ?: 0) + moved
+            }
+        }
+    }
+
     /** Learned next words after a committed word, most used first. */
     fun nextWords(prev: String, limit: Int = 8): List<Pair<String, Int>> =
         synchronized(lock) {
@@ -340,6 +367,25 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
                 ?.map { it.key to it.value }
                 ?: emptyList()
         }
+
+    /**
+     * Remembers which phrase a full Cangjie code buffer produced, so the
+     * composer boosts the user's usual combos on the same keystrokes.
+     */
+    fun learnTyped(code: String, phrase: String) {
+        val c = LearnedText.sanitize(code).lowercase()
+        val p = LearnedText.sanitize(phrase)
+        if (c.isEmpty() || p.isEmpty()) return
+        synchronized(lock) {
+            bump(typed.getOrPut(c) { HashMap() }, p, MAX_TYPED_PER_CODE)
+            typedDirty = true
+        }
+        scheduleSave()
+    }
+
+    /** Uses of a full code buffer that produced [phrase]. */
+    fun typedCount(code: String, phrase: String): Int =
+        synchronized(lock) { typed[code.lowercase()]?.get(phrase) ?: 0 }
 
     /**
      * Corrects a finalized utterance: whole-phrase match first (both
@@ -397,17 +443,20 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
     fun flush() {
         synchronized(lock) {
             savePending = false
-            if (!wordsDirty && !bigramsDirty && !phrasesDirty) return
+            if (!wordsDirty && !bigramsDirty && !phrasesDirty && !typedDirty) return
             val wordSnapshot = if (wordsDirty) serializeWords() else null
             val bigramSnapshot = if (bigramsDirty) serializeBigrams() else null
             val phraseSnapshot = if (phrasesDirty) serializePhrases() else null
+            val typedSnapshot = if (typedDirty) serializeTyped() else null
             wordsDirty = false
             bigramsDirty = false
             phrasesDirty = false
+            typedDirty = false
             dir.mkdirs()
             wordSnapshot?.let { wordsFile.writeText(it) }
             bigramSnapshot?.let { bigramFile.writeText(it) }
             phraseSnapshot?.let { phraseFile.writeText(it) }
+            typedSnapshot?.let { typedFile.writeText(it) }
         }
     }
 
@@ -423,6 +472,12 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
 
     private fun serializePhrases(): String = buildString {
         for ((phrase, count) in phrases) append(phrase).append('\t').append(count).append('\n')
+    }
+
+    private fun serializeTyped(): String = buildString {
+        for ((code, nexts) in typed) {
+            for ((phrase, count) in nexts) append(code).append('\t').append(phrase).append('\t').append(count).append('\n')
+        }
     }
 
     private fun lines(file: File): List<List<String>> =

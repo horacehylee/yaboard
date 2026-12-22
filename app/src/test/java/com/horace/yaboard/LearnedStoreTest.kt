@@ -111,6 +111,36 @@ class LearnedStoreTest {
     }
 
     @Test
+    fun `full-code commits remember the phrase they produced`() {
+        val dir: File = tmp.newFolder()
+        val store = Learned(dir, FakePrefs())
+        store.learnTyped("ajammv", "早晨")
+        store.learnTyped("ajammv", "早晨")
+
+        assertEquals(2, store.typedCount("ajammv", "早晨"))
+        assertEquals(0, store.typedCount("ajammv", "早上"))
+
+        store.flush()
+        assertTrue(File(dir, "typed.tsv").readText().contains("ajammv\t早晨\t2"))
+        assertEquals(2, Learned(dir, FakePrefs()).typedCount("ajammv", "早晨"))
+    }
+
+    @Test
+    fun `renaming or removing a word sweeps typed combos`() {
+        val store = Learned(tmp.newFolder(), FakePrefs())
+        store.learnWord("早晨")
+        store.learnWord("helo")
+        store.learnTyped("ajammv", "早晨")
+        store.learnTyped("vkmo", "helo")
+
+        store.renameWord("helo", "hello")
+        assertEquals(1, store.typedCount("vkmo", "hello"))
+
+        store.removeWord("早晨")
+        assertEquals(0, store.typedCount("ajammv", "早晨"))
+    }
+
+    @Test
     fun `remove forgets the word and its pairs`() {
         val store = Learned(tmp.newFolder(), FakePrefs())
         repeat(3) { store.learnWord("hello") }
