@@ -40,6 +40,9 @@ class KeyboardView(context: Context) : View(context) {
     private var candidates: List<Candidate> = emptyList()
     private var allCandidates: List<Candidate> = emptyList()
     private var suggestionsExpanded = false
+    // When set, the strip shows the toolbar even though candidates exist.
+    // The strip's left arrow sets it; a refreshed candidate list clears it.
+    private var toolbarMode = false
     private val panelRects = ArrayList<Pair<Candidate, RectF>>()
     private var modeLabel = "EN"
     private var enterIcon = EnterIcon.ENTER
@@ -239,6 +242,7 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     fun setCandidates(list: List<Candidate>) {
+        toolbarMode = false
         allCandidates = list
         candidates = list.take(5)
         if (list.isEmpty()) suggestionsExpanded = false
@@ -300,11 +304,12 @@ class KeyboardView(context: Context) : View(context) {
         if (width <= 0) return
         val top = contentTop()
         val bottom = contentTop() + stripHeight
-        if (candidates.isEmpty()) return
+        if (candidates.isEmpty() || toolbarMode) return
         // Both modes: the strip's right zone holds the mic/chevron slot, so
         // candidates must stop before it (the chevron circle is strip-wide).
+        // The left zone holds the back-to-toolbar arrow.
         val rightZone = micRect.width()
-        val left = pad
+        val left = pad + stripHeight
         val right = width - pad - rightZone - gap
         // Gboard rule: equal cells, evenly spaced dividers; a word that cannot
         // fit its cell shrinks the row until the remaining words fit (down to
@@ -396,7 +401,7 @@ class KeyboardView(context: Context) : View(context) {
             drawVoiceStrip(canvas)
             return
         }
-        if (candidates.isEmpty()) {
+        if (candidates.isEmpty() || toolbarMode) {
             if (toolbarRects.isEmpty()) layoutToolbar()
             val icons = mapOf(
                 ToolbarAction.EMOJI to R.drawable.ic_emoji,
@@ -419,6 +424,15 @@ class KeyboardView(context: Context) : View(context) {
                 )
             }
         } else {
+            // Left arrow exits suggestion mode; typing restores the strip.
+            drawIcon(
+                canvas,
+                R.drawable.ic_arrow_back,
+                pad + stripHeight / 2,
+                midY,
+                stripHeight * 0.46f,
+                C_HINT,
+            )
             for ((index, pair) in candRects.withIndex()) {
                 val (cand, rect) = pair
                 // First candidate is what space commits; tint it so the
@@ -579,7 +593,12 @@ class KeyboardView(context: Context) : View(context) {
         val id = event.getPointerId(event.actionIndex)
         val x = event.getX(event.actionIndex)
         val y = event.getY(event.actionIndex)
-        if (cjkMode && candidates.isNotEmpty() && micRect.contains(x, y)) {
+        if (candidates.isNotEmpty() && !toolbarMode && backRect().contains(x, y)) {
+            tap()
+            showToolbar()
+            return
+        }
+        if (cjkMode && candidates.isNotEmpty() && !toolbarMode && micRect.contains(x, y)) {
             // The strip chevron expands the full suggestion panel for the
             // current code, so a forgotten or mistyped radical is recoverable.
             tap()
@@ -636,6 +655,16 @@ class KeyboardView(context: Context) : View(context) {
             listener?.onToolbar(it)
             return
         }
+    }
+
+    // Exit suggestion mode: collapse the expanded panel first, then swap the
+    // strip back to the toolbar. Composition state is untouched; the next
+    // keypress refreshes candidates and restores the suggestion strip.
+    private fun showToolbar() {
+        if (suggestionsExpanded) toggleSuggestions()
+        toolbarMode = true
+        candRects.clear()
+        invalidateRect(stripRect())
     }
 
     // Delete fires on touch-down, then repeats while the finger stays on
@@ -752,16 +781,23 @@ class KeyboardView(context: Context) : View(context) {
     private fun stripRect(): RectF =
         RectF(0f, contentTop(), width.toFloat(), contentTop() + stripHeight)
 
+    private fun backRect(): RectF {
+        val top = contentTop()
+        return RectF(pad, top, pad + stripHeight, top + stripHeight)
+    }
+
     private fun invalidateRect(rect: RectF) {
         invalidate(rect.left.toInt(), rect.top.toInt(), rect.right.toInt() + 1, rect.bottom.toInt() + 1)
     }
     private fun hitToolbar(x: Float, y: Float): ToolbarAction? {
-        if (candidates.isNotEmpty()) {
-            // In CJK the strip's right zone is the expand chevron, not mic.
-            if (!cjkMode && micRect.contains(x, y)) return ToolbarAction.MIC
-            return null
+        return when {
+            candidates.isEmpty() || toolbarMode ->
+                toolbarRects.firstOrNull { it.second.contains(x, y) }?.first
+            // Suggestion strip: EN keeps mic in the right zone; in CJK that
+            // zone is the expand chevron (handled in press), so nothing here.
+            !cjkMode && micRect.contains(x, y) -> ToolbarAction.MIC
+            else -> null
         }
-        return toolbarRects.firstOrNull { it.second.contains(x, y) }?.first
     }
     private companion object {
         val C_BG = 0xFF111417.toInt()
