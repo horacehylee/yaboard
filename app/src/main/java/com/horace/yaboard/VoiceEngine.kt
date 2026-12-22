@@ -41,16 +41,20 @@ class VoiceEngine(
     private val onPartial: (String) -> Unit,
     private val onFinal: (String) -> Unit,
     private val onStopped: () -> Unit,
+    private val onSetupDone: (Boolean) -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val running = AtomicBoolean(false)
     private val stopRequested = AtomicBoolean(false)
     private val recognitionId = AtomicInteger(0)
+    private val downloading = AtomicBoolean(false)
+    private var downloadStatus = ""
 
     private fun microphoneAllowed(): Boolean =
         context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-    /** Returns true immediately when ready; otherwise starts a background download. */
+    /** True when ready; otherwise starts a background download that reports
+     * progress via [onStatus] and its outcome via [onSetupDone]. */
     fun ensureModel(): Boolean {
         if (!microphoneAllowed()) {
             report("Mic blocked. Open YaBoard settings")
@@ -58,18 +62,29 @@ class VoiceEngine(
         }
         val downloader = ModelDownloader(context)
         if (downloader.isReady(mode)) return true
+        if (!downloading.compareAndSet(false, true)) {
+            report(downloadStatus)
+            return false
+        }
         report("Downloading voice model…")
         val id = recognitionId.incrementAndGet()
         Thread {
+            var ok = false
             try {
                 downloader.download(mode) { done, total ->
                     if (id == recognitionId.get() && total > 0) {
-                        report("Downloading ${formatMb(done)} / ${formatMb(total)} MB")
+                        downloadStatus = "Downloading ${formatMb(done)} / ${formatMb(total)} MB"
+                        report(downloadStatus)
                     }
                 }
-                if (id == recognitionId.get()) report("Model ready. Tap mic again")
+                ok = true
             } catch (error: Exception) {
                 if (id == recognitionId.get()) report("Model download failed: ${error.message}")
+            } finally {
+                downloading.set(false)
+            }
+            if (id == recognitionId.get()) {
+                onMainThread { onSetupDone(ok) }
             }
         }.start()
         return false

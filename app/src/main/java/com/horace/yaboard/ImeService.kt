@@ -58,6 +58,7 @@ class ImeService : InputMethodService(), KeyboardListener {
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private var voiceEngine: VoiceEngine? = null
     private var voiceActive = false
+    private var voicePreparing = false
     private val engines = ConcurrentHashMap<String, PrefixEngine>()
     // Typo refinement runs off the input thread; prefix hits stay synchronous.
     private val candidateExecutor = Executors.newSingleThreadExecutor()
@@ -748,33 +749,49 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         val target = if (mode == Mode.EN) VoiceMode.ENGLISH else VoiceMode.CANTONESE
         if (voiceEngine?.mode != target) {
             voiceEngine?.release()
+            voicePreparing = false
             voiceEngine = VoiceEngine(
                 this,
                 target,
-                onStatus = { text -> keyboard?.setVoice(voiceActive, text) },
+                onStatus = { text -> keyboard?.setVoiceStatus(text) },
                 onLevel = { level -> keyboard?.setVoiceLevel(level) },
                 onPartial = ::voicePartial,
                 onFinal = ::voiceFinal,
                 onStopped = ::voiceStopped,
+                onSetupDone = ::voiceSetupDone,
             )
         }
     }
 
     // Gboard-style continuous dictation: keyboard stays visible, live text goes
-    // into the field, and the active mic button stops recognition.
+    // into the field, and the active mic button stops recognition. Setup
+    // (mic permission, model download) keeps the strip visible with status
+    // text; the waveform only appears once dictation actually starts.
     private fun startVoice() {
         if (voiceActive) return
         val engine = voiceEngine ?: return
         Log.d("YaBoardDbg", "startVoice engine=${engine.mode}")
+        voicePreparing = true
         keyboard?.setVoice(true, "Checking voice model…")
         if (!engine.ensureModel()) return
+        voicePreparing = false
         voiceActive = true
         engine.start()
         keyboard?.setVoiceListening(true)
     }
 
+    // Setup finished off-thread. Success goes straight into dictation so the
+    // waveform appears without a second tap; failure leaves the error on the
+    // strip for a manual retry tap.
+    private fun voiceSetupDone(ok: Boolean) {
+        if (!voicePreparing) return // canceled via back arrow, or mode switched
+        voicePreparing = false
+        if (ok && isInputViewShown) startVoice()
+    }
+
     private fun stopVoice() {
         voiceActive = false
+        voicePreparing = false
         voiceEngine?.stop()
         currentInputConnection?.finishComposingText()
         keyboard?.setVoiceListening(false)
@@ -783,6 +800,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
 
     private fun voiceStopped() {
         voiceActive = false
+        voicePreparing = false
         currentInputConnection?.finishComposingText()
         keyboard?.setVoiceListening(false)
         keyboard?.setVoice(false, "")

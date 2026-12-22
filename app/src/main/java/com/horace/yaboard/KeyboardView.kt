@@ -6,6 +6,8 @@ import android.graphics.drawable.Drawable
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.text.TextUtils
+import android.text.TextPaint
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -101,7 +103,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
     private val pillPaint = Paint().apply { color = theme.pill }
     private val accentPaint = Paint().apply { color = theme.accent }
     private val pressedPaint = Paint().apply { color = theme.pressed }
-    private val candPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    // TextPaint so TextUtils.ellipsize accepts it for the voice strip.
+    private val candPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = theme.text
         textAlign = Paint.Align.CENTER
     }
@@ -262,6 +265,12 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
             voiceListening = false
             voiceHistory = FloatArray(0)
         }
+        invalidateRect(stripRect())
+    }
+
+    /** Setup progress text; strip visibility is owned by setVoice. */
+    fun setVoiceStatus(status: String) {
+        voiceStatus = status
         invalidateRect(stripRect())
     }
 
@@ -512,8 +521,14 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
         if (voiceListening) {
             drawVoiceWave(canvas, midY, pitch, count)
         } else {
-            val statusX = (voiceBackRect.right + micRect.left) / 2f
-            canvas.drawText(voiceStatus, statusX, midY + candPaint.textSize / 3, candPaint)
+            // Left-aligned at the arrow edge and ellipsized so long setup
+            // messages never run under the mic pill.
+            val statusLeft = voiceBackRect.right + gap
+            val avail = micRect.left - gap - statusLeft
+            val shown = TextUtils.ellipsize(voiceStatus, candPaint, avail, TextUtils.TruncateAt.END)
+            candPaint.textAlign = Paint.Align.LEFT
+            canvas.drawText(shown, 0, shown.length, statusLeft, midY + candPaint.textSize / 3, candPaint)
+            candPaint.textAlign = Paint.Align.CENTER
         }
         drawVoicePill(canvas, midY)
         if (voiceListening) scheduleVoiceFrame()
