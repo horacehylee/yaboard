@@ -39,6 +39,8 @@ class EmojiOverlay(
     private var query = ""
     private var category: String? = null
     private var cellSize = 0
+    // Chips only rebuild when their active-state inputs change, not per keystroke.
+    private var chipsKey: Pair<String?, Boolean>? = null
 
     init {
         orientation = LinearLayout.VERTICAL
@@ -80,12 +82,12 @@ class EmojiOverlay(
 
     fun typeChar(c: String) {
         query += c
-        refresh()
+        refreshResults()
     }
 
     fun backspace() {
         if (query.isNotEmpty()) query = query.dropLast(1)
-        refresh()
+        refreshResults()
     }
 
     fun reset() {
@@ -94,10 +96,23 @@ class EmojiOverlay(
         refresh()
     }
 
+    /** Full rebuild: open, category change or emoji tap. */
     fun refresh() {
         searchPill.text = if (query.isEmpty()) "Search emoji" else query
         buildChips()
         buildRecent()
+        rebuildResults()
+    }
+
+    // Keystroke path: only the match grid changes; chips and recents keep
+    // their built state so typing into the sheet stays cheap.
+    private fun refreshResults() {
+        searchPill.text = if (query.isEmpty()) "Search emoji" else query
+        buildChips()
+        rebuildResults()
+    }
+
+    private fun rebuildResults() {
         column.removeAllViews()
         val tokens = query.lowercase().split(" ").filter { it.isNotBlank() }
         when {
@@ -121,6 +136,9 @@ class EmojiOverlay(
     }
 
     private fun buildChips() {
+        val key = category to query.isEmpty()
+        if (key == chipsKey) return
+        chipsKey = key
         chipsRow.removeAllViews()
         chip("All", category == null && query.isEmpty()) {
             category = null
@@ -137,6 +155,8 @@ class EmojiOverlay(
     }
 
     private fun buildRecent() {
+        // Recents never change mid-search; the strip keeps its built state.
+        if (query.isNotEmpty()) return
         val recents = recents()
         recentStrip.visibility = View.VISIBLE
         recentRow.removeAllViews()

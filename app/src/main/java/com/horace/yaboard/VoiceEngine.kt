@@ -108,6 +108,8 @@ class VoiceEngine(
     fun release() {
         stop()
         recognitionId.incrementAndGet()
+        vadDetector?.release()
+        vadDetector = null
     }
 
     private fun createRecorder(): AudioRecord {
@@ -180,12 +182,15 @@ class VoiceEngine(
         } finally {
             stream.release()
             recognizer.release()
-            speech.release()
         }
     }
 
     private val pending = ArrayList<Float>()
     private val pendingLock = Any()
+    // Live preview re-decodes at most this much audio per tick, so a long
+    // utterance costs seconds of decoding rather than the whole thing each
+    // second; the pause and stop paths still decode the full buffer.
+    private val livePreviewSamples = 8 * 16_000
 
     private fun recognizeOffline(audio: AudioRecord, id: Int) {
         val recognizer = OfflineRecognizer(null, offlineConfig())
@@ -214,15 +219,15 @@ class VoiceEngine(
             decodePending(recognizer, live = false)
         } finally {
             recognizer.release()
-            speech.release()
         }
     }
 
     /** Live decoding preserves the growing utterance; a pause consumes it. */
     private fun decodePending(recognizer: OfflineRecognizer, live: Boolean) {
         val chunk = synchronized(pendingLock) {
-            FloatArray(pending.size).also { result ->
-                for (index in pending.indices) result[index] = pending[index]
+            val from = if (live) (pending.size - livePreviewSamples).coerceAtLeast(0) else 0
+            FloatArray(pending.size - from).also { result ->
+                for (index in from until pending.size) result[index - from] = pending[index]
             }
         }
         if (chunk.isEmpty()) return
@@ -276,7 +281,11 @@ class VoiceEngine(
 
     private fun formatMb(bytes: Long): String = "%.1f".format(bytes / 1_048_576.0)
 
-    /** Silero VAD classifies speech; RMS alone mistakes background noise for speech. */
+    @Volatile
+    private var vadDetector: Vad? = null
+
+    /** Silero VAD classifies speech; RMS alone mistakes background noise for speech.
+     * The small detector is parsed once and shared across dictation sessions. */
     private fun vad(): Vad {
         val path = "${VoiceModelRegistry.vadDirectory(context).path}/silero_vad.onnx"
         return Vad(
@@ -293,7 +302,7 @@ class VoiceEngine(
                 numThreads = 1
                 provider = "cpu"
             },
-        )
+        ).also { vadDetector = it }
     }
 
     /**
@@ -327,10 +336,6 @@ class VoiceEngine(
                 }
             }
             return speaking
-        }
-
-        fun release() {
-            vad.release()
         }
     }
 

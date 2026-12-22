@@ -106,6 +106,7 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
         const val BIGRAM_SCORE = 10.0
         private const val MAX_BIGRAMS_PER_PREV = 50
         private const val MAX_PHRASES = 2000
+        private const val MAX_WORDS = 5000
         private const val MAX_PHRASE_LENGTH = 80
 
         @Volatile
@@ -125,18 +126,25 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
 
     private val bigramFile = File(dir, "bigrams.tsv")
     private val phraseFile = File(dir, "phrases.tsv")
+    private val wordsFile = File(dir, "words.tsv")
 
     private val words = HashMap<String, Int>()
     private val bigrams = HashMap<String, HashMap<String, Int>>()
     private val phrases = HashMap<String, Int>()
     private val lock = Any()
     private val saver = Executors.newSingleThreadExecutor()
+    private var savePending = false
 
     init {
         for ((key, value) in prefs.all) {
             if (key.startsWith("pick:") && value is Int) words[key.removePrefix("pick:")] = value
         }
         synchronized(lock) {
+            // words.tsv is authoritative once written; pick: prefs seed the
+            // counts this build inherited from earlier versions.
+            for (parts in lines(wordsFile)) if (parts.size == 2) {
+                parts[1].toIntOrNull()?.let { words[parts[0]] = it }
+            }
             for (parts in lines(bigramFile)) if (parts.size == 3) {
                 parts[2].toIntOrNull()?.let { bigrams.getOrPut(parts[0]) { HashMap() }[parts[1]] = it }
             }
@@ -146,16 +154,17 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
         }
     }
 
-    /** One more use of a committed word. Persists as "pick:" for boosts. */
+    /** One more use of a committed word. Counts persist in words.tsv for boosts. */
     fun learnWord(word: String) {
         val clean = LearnedText.sanitize(word).lowercase()
         if (clean.isEmpty()) return
-        val count = synchronized(lock) {
-            val next = (words[clean] ?: 0) + 1
-            words[clean] = next
-            next
+        synchronized(lock) {
+            bump(words, clean, MAX_WORDS)?.let { evicted ->
+                // Legacy pref entries are no longer written; drop evicted ones
+                // so a restart cannot resurrect them.
+                prefs.edit().remove("pick:$evicted").apply()
+            }
         }
-        prefs.edit().putInt("pick:$clean", count).apply()
     }
 
     fun learnBigram(prev: String, next: String) {
@@ -202,6 +211,9 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
             .map { it.key to it.value }
     }
 
+    /** Snapshot of word counts driving PrefixEngine boosts. */
+    fun picks(): Map<String, Int> = synchronized(lock) { HashMap(words) }
+
     /** Forgets a word and every learned pair that mentions it. */
     fun removeWord(word: String) {
         val clean = LearnedText.sanitize(word).lowercase()
@@ -220,17 +232,13 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
         val source = LearnedText.sanitize(from).lowercase()
         val target = LearnedText.sanitize(to).lowercase()
         if (source.isEmpty() || target.isEmpty() || source == target) return
-        val merged = synchronized(lock) {
+        synchronized(lock) {
             val count = words.remove(source) ?: return
             val total = count + (words[target] ?: 0)
             words[target] = total
             renameBigramEntries(source, target)
-            total
         }
-        prefs.edit()
-            .remove("pick:$source")
-            .putInt("pick:$target", merged)
-            .apply()
+        scheduleSave()
     }
 
     fun removePhrase(phrase: String) {
@@ -256,7 +264,7 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
         val clean = LearnedText.sanitize(word).lowercase()
         if (clean.isEmpty() || count <= 0) return
         synchronized(lock) { words[clean] = count }
-        prefs.edit().putInt("pick:$clean", count).apply()
+        scheduleSave()
     }
 
     fun setPhraseCount(phrase: String, count: Int) {
@@ -323,28 +331,45 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
         for (i in 0 until tokens.size - 1) learnBigram(tokens[i].lowercase(), tokens[i + 1].lowercase())
     }
 
-    /** Inserts or increments; at capacity a fresh low-count entry evicts the weakest. */
-    private fun <K> bump(map: HashMap<K, Int>, key: K, cap: Int) {
+    /** Inserts or increments; at capacity a fresh low-count entry evicts the
+     * weakest and returns its key so callers can drop persisted copies. */
+    private fun <K> bump(map: HashMap<K, Int>, key: K, cap: Int): K? {
         val existing = map[key]
         if (existing == null && map.size >= cap) {
             val min = map.minByOrNull { it.value }
-            if (min == null || min.value > 1) return
+            if (min == null || min.value > 1) return null
             map.remove(min.key)
+            map[key] = 1
+            return min.key
         }
         map[key] = (existing ?: 0) + 1
+        return null
     }
 
+    // One write per burst: while a flush is queued or running, mutations only
+    // flip the flag; the finished flush is followed by at most one more.
     private fun scheduleSave() {
+        synchronized(lock) {
+            if (savePending) return
+            savePending = true
+        }
         saver.execute { flush() }
     }
 
-    /** Writes bigrams and phrases to disk immediately. Called on service shutdown. */
+    /** Writes words, bigrams and phrases to disk immediately. Called on service shutdown. */
     fun flush() {
+        synchronized(lock) { savePending = false }
+        val wordSnapshot = synchronized(lock) { serializeWords() }
         val bigramSnapshot = synchronized(lock) { serializeBigrams() }
         val phraseSnapshot = synchronized(lock) { serializePhrases() }
         dir.mkdirs()
+        wordsFile.writeText(wordSnapshot)
         bigramFile.writeText(bigramSnapshot)
         phraseFile.writeText(phraseSnapshot)
+    }
+
+    private fun serializeWords(): String = buildString {
+        for ((word, count) in words) append(word).append('\t').append(count).append('\n')
     }
 
     private fun serializeBigrams(): String = buildString {

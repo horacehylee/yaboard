@@ -30,6 +30,8 @@ class ClipboardPanel(
         setPadding(PanelUi.dp(context, 12), PanelUi.dp(context, 6), PanelUi.dp(context, 12), PanelUi.dp(context, 6))
     }
     private var query = ""
+    // One store read per sheet open; keystrokes filter the cached list.
+    private var cachedItems: List<ClipItem>? = null
 
     init {
         orientation = LinearLayout.VERTICAL
@@ -66,8 +68,15 @@ class ClipboardPanel(
         refresh()
     }
 
+    /** Re-reads the store, then redraws. Copy and edit paths call this. */
+    fun reload() {
+        cachedItems = null
+        refresh()
+    }
+
     fun reset() {
         query = ""
+        cachedItems = null
         refresh()
     }
 
@@ -80,7 +89,8 @@ class ClipboardPanel(
             return
         }
 
-        val items = store.load().filter { it.text.lowercase().contains(query.lowercase()) }
+        val base = cachedItems ?: store.load().also { cachedItems = it }
+        val items = base.filter { it.text.lowercase().contains(query.lowercase()) }
         if (query.isNotEmpty() && items.isEmpty()) {
             column.addView(label("No matches"))
             return
@@ -120,11 +130,11 @@ class ClipboardPanel(
         })
         row.addActionIcon(R.drawable.ic_pin, if (item.pinned) theme.accent else theme.hint) {
             store.setPinned(item.text, !item.pinned)
-            refresh()
+            reload()
         }
         row.addActionIcon(R.drawable.ic_close, theme.hint) {
             store.delete(item.text)
-            refresh()
+            reload()
         }
         val wrap = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         wrap.addView(

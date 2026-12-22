@@ -36,6 +36,17 @@ android {
         }
     }
 
+    // Per-ABI APKs keep phone installs at one set of native libs; universal
+    // stays for the emulator and one-file installs.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "x86_64")
+            isUniversalApk = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

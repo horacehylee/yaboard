@@ -33,7 +33,7 @@ Dictionaries are memory-mapped, so RAM stays close to the dictionary file sizes.
 ## Build and install
 
 1. Build: `.\gradlew.bat :app:assembleDebug` (needs JDK 17, `local.properties` or `ANDROID_HOME` must point at the SDK).
-2. Install `app/build/outputs/apk/debug/yaboard-0.1.0-debug.apk`.
+2. Install the per-ABI APK for your device: `app/build/outputs/apk/debug/yaboard-0.1.0-arm64-v8a-debug.apk` on a phone (`x86_64` for an emulator, `universal` for one APK that runs anywhere).
 3. Open YaBoard, tap "Enable keyboard", then "Grant microphone".
 4. Switch to YaBoard. Pick Quick instead of Cangjie 3 in YaBoard settings if you prefer it.
 

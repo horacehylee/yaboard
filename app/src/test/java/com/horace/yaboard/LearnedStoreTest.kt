@@ -19,13 +19,11 @@ class LearnedStoreTest {
 
     @Test
     fun `committed words surface as candidates ranked by use`() {
-        val prefs = FakePrefs()
-        val store = Learned(tmp.newFolder(), prefs)
+        val store = Learned(tmp.newFolder(), FakePrefs())
         repeat(3) { store.learnWord("hello") }
         repeat(1) { store.learnWord("helo") }
 
         assertEquals(listOf("hello" to 3, "helo" to 1), store.wordsStarting("hel"))
-        assertEquals(3, prefs.map["pick:hello"])
     }
 
     @Test
@@ -86,10 +84,12 @@ class LearnedStoreTest {
     fun `flush leaves readable tsv files`() {
         val dir: File = tmp.newFolder()
         val store = Learned(dir, FakePrefs())
+        repeat(2) { store.learnWord("hello") }
         store.learnBigram("hello", "world")
         store.learnPhrase("good morning")
         store.flush()
 
+        assertTrue(File(dir, "words.tsv").readText().contains("hello\t2"))
         val bigrams = File(dir, "bigrams.tsv").readText()
         val phrases = File(dir, "phrases.tsv").readText()
         assertTrue(bigrams.contains("hello\tworld\t1"))
@@ -125,12 +125,23 @@ class LearnedStoreTest {
 
     @Test
     fun `undo restore puts a count back`() {
-        val prefs = FakePrefs()
-        val store = Learned(tmp.newFolder(), prefs)
+        val store = Learned(tmp.newFolder(), FakePrefs())
         store.setWordCount("yaboard", 3)
 
         assertEquals(listOf("yaboard" to 3), store.allWords())
-        assertEquals(3, prefs.map["pick:yaboard"])
+    }
+
+    @Test
+    fun `legacy pick prefs seed counts and get no new writes`() {
+        val prefs = FakePrefs()
+        prefs.map["pick:legacy"] = 7
+        val store = Learned(tmp.newFolder(), prefs)
+        assertEquals(listOf("legacy" to 7), store.allWords())
+
+        store.learnWord("fresh")
+        store.flush()
+
+        assertEquals(null, prefs.map["pick:fresh"])
     }
 
     @Test

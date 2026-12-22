@@ -70,7 +70,10 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
     private var voiceListening = false
     private var voiceLevel = 0f
     private val voiceBackRect = RectF()
+    private val voicePillRect = RectF()
     private var voiceBars = FloatArray(0)
+    // Last frame time of the ~20fps voice wave loop.
+    private var lastVoiceFrame = 0L
     private var shiftLock = false
     private var symbolsPage = 0
     private var longPressKey: KeyRect? = null
@@ -247,7 +250,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
         voiceActive = active
         voiceStatus = status
         if (!active) voiceListening = false
-        invalidate()
+        invalidateRect(stripRect())
     }
 
     /** Live mic level, 0..1; drives the waveform bars while listening. */
@@ -258,7 +261,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
     /** Dictation is actually capturing: bars replace the status text. */
     fun setVoiceListening(listening: Boolean) {
         voiceListening = listening
-        invalidate()
+        invalidateRect(stripRect())
     }
 
     fun setCandidates(list: List<Candidate>) {
@@ -490,23 +493,41 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
     }
 
     // Gboard-style voice bar: back arrow, live status, active mic pill.
+    // Animation only runs while dictation is capturing, ticks at ~20fps, and
+    // damages just the strip band; the keyboard below never repaints here.
     private fun drawVoiceStrip(canvas: Canvas) {
         val midY = contentTop() + stripHeight / 2
         voiceBackRect.set(pad, contentTop(), pad + stripHeight, contentTop() + stripHeight)
         drawIcon(canvas, R.drawable.ic_arrow_back, voiceBackRect.centerX(), midY, stripHeight * 0.46f, theme.hint)
-        val statusX = (voiceBackRect.right + micRect.left) / 2f
         if (voiceListening) drawVoiceWave(canvas, midY) else {
+            val statusX = (voiceBackRect.right + micRect.left) / 2f
             canvas.drawText(voiceStatus, statusX, midY + candPaint.textSize / 3, candPaint)
         }
-        // Breathing mic pill while dictation is running.
-        val t = (SystemClock.uptimeMillis() % 900) / 900f
-        val pulse = 0.6f + 0.4f * (0.5f + 0.5f * Math.sin(t * 2 * Math.PI).toFloat())
+        drawVoicePill(canvas, midY)
+        if (voiceListening) scheduleVoiceFrame()
+    }
+
+    // Accent pill behind the mic: breathing while listening, solid otherwise.
+    private fun drawVoicePill(canvas: Canvas, midY: Float) {
+        val pulse = if (voiceListening) {
+            val t = (SystemClock.uptimeMillis() % 900) / 900f
+            0.6f + 0.4f * (0.5f + 0.5f * Math.sin(t * 2 * Math.PI).toFloat())
+        } else 1f
         accentPaint.alpha = (255 * pulse).toInt()
-        val pill = RectF(micRect.left + gap, micRect.top + gap, micRect.right - gap, micRect.bottom - gap)
-        canvas.drawRoundRect(pill, pill.height() / 2f, pill.height() / 2f, accentPaint)
+        voicePillRect.set(micRect.left + gap, micRect.top + gap, micRect.right - gap, micRect.bottom - gap)
+        canvas.drawRoundRect(voicePillRect, voicePillRect.height() / 2f, voicePillRect.height() / 2f, accentPaint)
         accentPaint.alpha = 255
-        drawIcon(canvas, R.drawable.ic_mic, pill.centerX(), midY, stripHeight * 0.44f, theme.onAccent)
-        postInvalidateOnAnimation()
+        drawIcon(canvas, R.drawable.ic_mic, voicePillRect.centerX(), midY, stripHeight * 0.44f, theme.onAccent)
+    }
+
+    // 50ms cadence: the wave lerp smooths the larger steps, so dictation
+    // costs a fifth of the vsync loop's draw work.
+    private fun scheduleVoiceFrame() {
+        val now = SystemClock.uptimeMillis()
+        val delay = max(0L, lastVoiceFrame + 50 - now)
+        lastVoiceFrame = now + delay
+        val top = contentTop().toInt()
+        postInvalidateDelayed(delay, 0, top, width, top + stripHeight.toInt() + 1)
     }
 
     // Waveform straight on the toolbar band: thin bars lerp toward a

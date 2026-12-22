@@ -25,6 +25,7 @@ import android.view.inputmethod.InlineSuggestionsRequest
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.LinearLayout
 import android.widget.`inline`.InlinePresentationSpec
+import java.util.concurrent.ConcurrentHashMap
 
 class ImeService : InputMethodService(), KeyboardListener {
 
@@ -54,7 +55,7 @@ class ImeService : InputMethodService(), KeyboardListener {
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private var voiceEngine: VoiceEngine? = null
     private var voiceActive = false
-    private val engines = HashMap<String, PrefixEngine>()
+    private val engines = ConcurrentHashMap<String, PrefixEngine>()
     private var appliedTheme: KeyboardTheme? = null
 
     private val prefs by lazy { getSharedPreferences("yaboard", MODE_PRIVATE) }
@@ -69,6 +70,16 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         }
         mode = if (saved == Mode.EN || saved == null) Mode.EN else chosenCjk()
         syncVoiceEngine()
+        // Warm the learning store and the active mode's dictionary off the
+        // input thread so the first keystroke does not pay their load cost.
+        Thread {
+            learned
+            when (mode) {
+                Mode.EN -> engine("english.tsv", typoTolerance = true)
+                Mode.CANGJIE -> engine("cangjie3.tsv")
+                Mode.QUICK -> engine("quick3.tsv")
+            }
+        }.start()
     }
 
     override fun onCreateInputView(): View {
@@ -233,6 +244,9 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
 
     override fun onWindowHidden() {
         super.onWindowHidden()
+        // Dictation must not outlive the visible keyboard: the mic and decoder
+        // would otherwise keep running unseen until the 5s silence timer fires.
+        if (voiceActive) stopVoice()
         clipListener?.let {
             (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).removePrimaryClipChangedListener(it)
         }
@@ -253,7 +267,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         val text = clip.getItemAt(0).coerceToText(this)?.toString() ?: return
         if (text.isBlank()) return
         clipboardStore.add(text)
-        if (clipboardPanel?.visibility == View.VISIBLE) clipboardPanel?.refresh()
+        if (clipboardPanel?.visibility == View.VISIBLE) clipboardPanel?.reload()
     }
 
     override fun onDestroy() {
@@ -678,12 +692,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
 
     private fun picked(): Map<String, Int> {
         pickedCache?.let { return it }
-        val out = HashMap<String, Int>()
-        for ((k, v) in prefs.all) {
-            if (k.startsWith("pick:") && v is Int) out[k.removePrefix("pick:")] = v
-        }
-        pickedCache = out
-        return out
+        return learned.picks().also { pickedCache = it }
     }
 
     private var pickedCache: Map<String, Int>? = null
