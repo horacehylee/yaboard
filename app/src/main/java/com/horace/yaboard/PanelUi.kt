@@ -28,8 +28,4 @@ object PanelUi {
         return d
     }
 
-    const val BG = 0xFF3C4043.toInt()
-    const val TEXT = 0xFFE8EAED.toInt()
-    const val HINT = 0xFF9AA0A6.toInt()
-    const val ACCENT = 0xFF8AB4F8.toInt()
 }

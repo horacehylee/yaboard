@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.ClipboardManager
 import android.content.ClipDescription
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
@@ -54,6 +55,7 @@ class ImeService : InputMethodService(), KeyboardListener {
     private var voiceEngine: VoiceEngine? = null
     private var voiceActive = false
     private val engines = HashMap<String, PrefixEngine>()
+    private var appliedTheme: KeyboardTheme? = null
 
     private val prefs by lazy { getSharedPreferences("yaboard", MODE_PRIVATE) }
     private val clipboardStore by lazy { ClipboardStore(prefs) }
@@ -69,6 +71,31 @@ class ImeService : InputMethodService(), KeyboardListener {
     }
 
     override fun onCreateInputView(): View {
+        val theme = currentTheme()
+        appliedTheme = theme
+        return buildInputView(theme)
+    }
+
+    // A changed theme rebuilds the whole input view (keyboard, sheets and
+    // chip band) so nothing drifts; views are cheap and state resets only on
+    // the rare change.
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        val theme = currentTheme()
+        if (theme != appliedTheme) {
+            appliedTheme = theme
+            setInputView(buildInputView(theme))
+        }
+    }
+
+    private fun currentTheme(): KeyboardTheme =
+        KeyboardThemes.resolve(prefs, isNight())
+
+    private fun isNight(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
+    private fun buildInputView(theme: KeyboardTheme): View {
         // The chip band above the toolbar is part of the input view but is
         // never painted: it stays transparent, the app shows through it, and
         // onComputeInsets tells the system the visible keyboard starts below
@@ -80,7 +107,7 @@ class ImeService : InputMethodService(), KeyboardListener {
         autofillRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(0xFF111417.toInt())
+            setBackgroundColor(theme.toolbarBg)
             visibility = View.GONE
         }
         root.addView(
@@ -92,6 +119,7 @@ class ImeService : InputMethodService(), KeyboardListener {
         )
         emojiOverlay = EmojiOverlay(
             this,
+            theme,
             prefs,
             onEmoji = { emoji -> currentInputConnection?.commitText(emoji, 1) },
         ).apply { visibility = View.GONE }
@@ -106,6 +134,7 @@ class ImeService : InputMethodService(), KeyboardListener {
         // in it above the toolbar, Gboard style.
         clipboardPanel = ClipboardPanel(
             this,
+            theme,
             clipboardStore,
             prefs,
             onPaste = { text ->
@@ -120,7 +149,7 @@ class ImeService : InputMethodService(), KeyboardListener {
                 sheetBudgetHeight(),
             ),
         )
-        chipView = ComposeChipView(this)
+        chipView = ComposeChipView(this, theme)
         root.addView(
             chipView,
             LinearLayout.LayoutParams(
@@ -129,7 +158,7 @@ class ImeService : InputMethodService(), KeyboardListener {
             ),
         )
         val frame = FrameLayout(this)
-        keyboard = KeyboardView(this).also {
+        keyboard = KeyboardView(this, theme).also {
             it.listener = this
             frame.addView(
                 it,
@@ -144,6 +173,17 @@ class ImeService : InputMethodService(), KeyboardListener {
         // Clipboard history is a floating sheet too: the keyboard and its
         // toolbar stay visible below with the clipboard button activated.
         window?.window?.decorView?.setBackgroundColor(0)
+        // The nav bar strip under the keyboard (collapse/switch affordances)
+        // belongs to the IME window; tint it to the theme and flip its icons
+        // to dark on light backgrounds for contrast.
+        window?.window?.navigationBarColor = theme.bg
+        if (Build.VERSION.SDK_INT >= 30) {
+            val light = KeyboardThemes.luminance(theme.bg) > 0.5f
+            window?.window?.insetsController?.setSystemBarsAppearance(
+                if (light) android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else 0,
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+            )
+        }
         return root
     }
 
@@ -735,7 +775,7 @@ class ImeService : InputMethodService(), KeyboardListener {
 // Transparent strip above the keyboard that hangs the composing code chip
 // over the app (Gboard style). The view always keeps its height so the
 // keyboard never resizes while a code is being typed.
-private class ComposeChipView(context: Context) : View(context) {
+private class ComposeChipView(context: Context, theme: KeyboardTheme) : View(context) {
     var code: String = ""
         set(value) {
             field = value
@@ -744,12 +784,12 @@ private class ComposeChipView(context: Context) : View(context) {
 
     private val density = context.resources.displayMetrics.density
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = PanelUi.ACCENT
+        color = theme.accent
         textSize = 16 * context.resources.displayMetrics.density
     }
-    private val pillPaint = Paint().apply { color = PanelUi.BG }
+    private val pillPaint = Paint().apply { color = theme.pill }
     private val linePaint = Paint().apply {
-        color = PanelUi.ACCENT
+        color = theme.accent
         strokeWidth = 1.5f * context.resources.displayMetrics.density
     }
 

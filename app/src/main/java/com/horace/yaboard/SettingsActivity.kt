@@ -112,6 +112,10 @@ class SettingsActivity : AppCompatActivity() {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
                 true
             }
+            findPreference<Preference>("theme")?.setOnPreferenceClickListener {
+                startActivity(Intent(requireContext(), ThemeSettingsActivity::class.java))
+                true
+            }
             findPreference<Preference>("switch_keyboard")?.setOnPreferenceClickListener {
                 (requireContext().getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
                     .showInputMethodPicker()
@@ -163,6 +167,8 @@ class SettingsActivity : AppCompatActivity() {
                 "${store.allPhrases().size} phrases learned"
             findPreference<Preference>("voice_model_cantonese")?.summary = modelSummary(VoiceMode.CANTONESE)
             findPreference<Preference>("voice_model_english")?.summary = modelSummary(VoiceMode.ENGLISH)
+            findPreference<Preference>("theme")?.summary =
+                KeyboardThemes.label(preferenceManager.sharedPreferences?.getString("theme_id", KeyboardThemes.DEFAULT_ID))
         }
 
         private fun micGranted(): Boolean =

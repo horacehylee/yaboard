@@ -25,6 +25,10 @@
             app:title="Vibration"
             app:summary="Vibrate on key press"
             app:defaultValue="false" />
+        <Preference
+            app:key="theme"
+            app:title="Theme"
+            app:summary="Keyboard colors" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="Voice input">

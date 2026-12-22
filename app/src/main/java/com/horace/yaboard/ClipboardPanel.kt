@@ -8,16 +8,13 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import com.horace.yaboard.PanelUi.ACCENT
-import com.horace.yaboard.PanelUi.BG
-import com.horace.yaboard.PanelUi.HINT
-import com.horace.yaboard.PanelUi.TEXT
 
 // Gboard-style clipboard sheet: header with on/off toggle, Pinned and Recent
 // sections, and a search pill pinned to the bottom. The keyboard below types
 // into the pill; tap a row to paste, pin or delete with the row buttons.
 class ClipboardPanel(
     context: Context,
+    private val theme: KeyboardTheme,
     private val store: ClipboardStore,
     private val prefs: SharedPreferences,
     private val onPaste: (String) -> Unit,
@@ -27,9 +24,9 @@ class ClipboardPanel(
     private val contentScroll = ScrollView(context)
     private val searchPill = TextView(context).apply {
         textSize = 15f
-        setTextColor(HINT)
+        setTextColor(theme.hint)
         gravity = Gravity.CENTER_VERTICAL
-        background = PanelUi.pill(context, BG)
+        background = PanelUi.pill(context, theme.pill)
         setPadding(PanelUi.dp(context, 12), PanelUi.dp(context, 6), PanelUi.dp(context, 12), PanelUi.dp(context, 6))
     }
     private var query = ""
@@ -38,7 +35,7 @@ class ClipboardPanel(
         orientation = LinearLayout.VERTICAL
         // Rounded-top sheet in the toolbar color, flush above the keyboard.
         background = android.graphics.drawable.GradientDrawable().apply {
-            setColor(0xFF111417.toInt())
+            setColor(theme.toolbarBg)
             cornerRadii = floatArrayOf(
                 PanelUi.dp(context, 16).toFloat(), PanelUi.dp(context, 16).toFloat(),
                 PanelUi.dp(context, 16).toFloat(), PanelUi.dp(context, 16).toFloat(),
@@ -47,7 +44,7 @@ class ClipboardPanel(
         }
         val pad = PanelUi.dp(context, 10)
         setPadding(pad, pad, pad, PanelUi.dp(context, 6))
-        searchPill.setCompoundDrawablesRelativeWithIntrinsicBounds(PanelUi.drawable(context, R.drawable.ic_search, HINT, 18), null, null, null)
+        searchPill.setCompoundDrawablesRelativeWithIntrinsicBounds(PanelUi.drawable(context, R.drawable.ic_search, theme.hint, 18), null, null, null)
         searchPill.compoundDrawablePadding = PanelUi.dp(context, 8)
         contentScroll.addView(column)
         // Dead zone above the search pill: a half-scrolled row never touches it.
@@ -104,7 +101,7 @@ class ClipboardPanel(
         }
     }
 
-    private fun label(value: String): TextView = text(value, HINT, 14f).apply {
+    private fun label(value: String): TextView = text(value, theme.hint, 14f).apply {
         setPadding(0, PanelUi.dp(context, 10), 0, PanelUi.dp(context, 4))
     }
 
@@ -112,20 +109,20 @@ class ClipboardPanel(
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = PanelUi.pill(context, BG)
+        background = PanelUi.pill(context, theme.pill)
             setPadding(PanelUi.dp(context, 12), PanelUi.dp(context, 6), PanelUi.dp(context, 4), PanelUi.dp(context, 6))
         }
-        row.addView(text(item.text, TEXT, 16f).apply {
+        row.addView(text(item.text, theme.text, 16f).apply {
             maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
             setOnClickListener { onPaste(item.text) }
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
-        row.addActionIcon(R.drawable.ic_pin, if (item.pinned) ACCENT else HINT) {
+        row.addActionIcon(R.drawable.ic_pin, if (item.pinned) theme.accent else theme.hint) {
             store.setPinned(item.text, !item.pinned)
             refresh()
         }
-        row.addActionIcon(R.drawable.ic_close, HINT) {
+        row.addActionIcon(R.drawable.ic_close, theme.hint) {
             store.delete(item.text)
             refresh()
         }
@@ -142,7 +139,7 @@ class ClipboardPanel(
         val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         searchPill.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         row.addView(searchPill)
-        row.addView(PanelUi.icon(context, R.drawable.ic_close, HINT).apply {
+        row.addView(PanelUi.icon(context, R.drawable.ic_close, theme.hint).apply {
             setPadding(PanelUi.dp(context, 12), PanelUi.dp(context, 6), PanelUi.dp(context, 4), PanelUi.dp(context, 6))
             setOnClickListener { reset() }
         })

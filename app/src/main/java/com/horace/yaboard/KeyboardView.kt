@@ -28,7 +28,7 @@ interface KeyboardListener {
     fun onToolbar(action: ToolbarAction)
 }
 
-class KeyboardView(context: Context) : View(context) {
+class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(context) {
 
     var listener: KeyboardListener? = null
     // Off by default; ImeService mirrors the "haptics" setting each session.
@@ -76,38 +76,39 @@ class KeyboardView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
 
     // Key geometry matched to Gboard (52dp keys, 4dp row gap); the toolbar
-    // strip is slightly slimmer than Gboard's ~45dp and sits flush with the
-    // top of the keyboard surface.
+    // strip is slimmer than Gboard's 48dp and sits flush with the top of
+    // the keyboard surface.
     private val keyHeight = 52f * density
     private val stripHeight = 44f * density
     private val gap = 4f * density
     private val pad = 7f * density
     private val corner = 10f * density
 
-    private val bgPaint = Paint().apply { color = C_BG }
-    private val pillPaint = Paint().apply { color = C_PILL }
-    private val accentPaint = Paint().apply { color = C_ACCENT_BG }
-    private val pressedPaint = Paint().apply { color = C_PRESSED }
+    private val bgPaint = Paint().apply { color = theme.bg }
+    private val toolbarBgPaint = Paint().apply { color = theme.toolbarBg }
+    private val pillPaint = Paint().apply { color = theme.pill }
+    private val accentPaint = Paint().apply { color = theme.accent }
+    private val pressedPaint = Paint().apply { color = theme.pressed }
     private val candPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = C_TEXT
+        color = theme.text
         textAlign = Paint.Align.CENTER
     }
     private val candAccentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = C_ACCENT_TEXT
+        color = theme.accentText
         textAlign = Paint.Align.CENTER
     }
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = C_HINT
+        color = theme.hint
         textAlign = Paint.Align.CENTER
     }
-    private val dividerPaint = Paint().apply { color = C_PRESSED; strokeWidth = density }
-    private val underlinePaint = Paint().apply { color = C_ACCENT_TEXT }
+    private val dividerPaint = Paint().apply { color = theme.pressed; strokeWidth = density }
+    private val underlinePaint = Paint().apply { color = theme.accentText }
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = C_TEXT
+        color = theme.text
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT
     }
-    private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C_HINT }
+    private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.hint }
 
     private class KeyRect(val key: Key, val hit: RectF, val draw: RectF)
 
@@ -389,6 +390,9 @@ class KeyboardView(context: Context) : View(context) {
         // body never moves while the composing chip appears or clears.
         canvas.drawRect(0f, 0f, width.toFloat(), contentTop(), bgPaint)
         canvas.drawRect(0f, contentTop(), width.toFloat(), height.toFloat(), bgPaint)
+        // Toolbar band: its own slightly darker shade, Gboard style. The
+        // candidate and voice strips share the band, so it covers all three.
+        canvas.drawRect(0f, contentTop(), width.toFloat(), contentTop() + stripHeight, toolbarBgPaint)
         drawPanel(canvas)
         drawStrip(canvas)
         drawKeys(canvas)
@@ -412,7 +416,11 @@ class KeyboardView(context: Context) : View(context) {
             for ((action, rect) in toolbarRects) {
                 val active = action == activeToolbar
                 if (active) {
-                    canvas.drawRoundRect(rect, stripHeight / 2, stripHeight / 2, accentPaint)
+                    // Capsule wider than the square hit zone, clamped so the
+                    // leftmost item's pill never runs off-screen.
+                    val pill = RectF(rect.left - stripHeight * 0.4f, rect.top, rect.right + stripHeight * 0.4f, rect.bottom)
+                    pill.intersect(0f, rect.top, width.toFloat(), rect.bottom)
+                    canvas.drawRoundRect(pill, stripHeight / 2, stripHeight / 2, pressedPaint)
                 }
                 drawIcon(
                     canvas,
@@ -420,7 +428,7 @@ class KeyboardView(context: Context) : View(context) {
                     rect.centerX(),
                     midY,
                     stripHeight * 0.46f,
-                    if (active) 0xFF0B0E11.toInt() else C_HINT,
+                    if (active) theme.text else theme.hint,
                 )
             }
         } else {
@@ -431,7 +439,7 @@ class KeyboardView(context: Context) : View(context) {
                 pad + stripHeight / 2,
                 midY,
                 stripHeight * 0.46f,
-                C_HINT,
+                theme.hint,
             )
             for ((index, pair) in candRects.withIndex()) {
                 val (cand, rect) = pair
@@ -446,7 +454,7 @@ class KeyboardView(context: Context) : View(context) {
             }
             if (cjkMode) {
                 if (suggestionsExpanded) {
-                    canvas.drawRoundRect(micRect, stripHeight / 2, stripHeight / 2, accentPaint)
+                    canvas.drawRoundRect(micRect, stripHeight / 2, stripHeight / 2, pressedPaint)
                 }
                 drawIcon(
                     canvas,
@@ -454,10 +462,10 @@ class KeyboardView(context: Context) : View(context) {
                     micRect.centerX(),
                     midY,
                     stripHeight * 0.44f,
-                    if (suggestionsExpanded) 0xFF0B0E11.toInt() else C_HINT,
+                    if (suggestionsExpanded) theme.text else theme.hint,
                 )
             } else {
-                drawIcon(canvas, R.drawable.ic_mic, micRect.centerX(), midY, stripHeight * 0.46f, C_HINT)
+            drawIcon(canvas, R.drawable.ic_mic, micRect.centerX(), midY, stripHeight * 0.46f, theme.hint)
             }
         }
     }
@@ -466,7 +474,7 @@ class KeyboardView(context: Context) : View(context) {
     private fun drawVoiceStrip(canvas: Canvas) {
         val midY = contentTop() + stripHeight / 2
         voiceBackRect.set(pad, contentTop(), pad + stripHeight, contentTop() + stripHeight)
-        drawIcon(canvas, R.drawable.ic_arrow_back, voiceBackRect.centerX(), midY, stripHeight * 0.46f, C_HINT)
+        drawIcon(canvas, R.drawable.ic_arrow_back, voiceBackRect.centerX(), midY, stripHeight * 0.46f, theme.hint)
         val statusX = (voiceBackRect.right + micRect.left) / 2f
         canvas.drawText(voiceStatus, statusX, midY + candPaint.textSize / 3, candPaint)
         // Breathing mic pill while dictation is running.
@@ -476,7 +484,7 @@ class KeyboardView(context: Context) : View(context) {
         val pill = RectF(micRect.left + gap, micRect.top + gap, micRect.right - gap, micRect.bottom - gap)
         canvas.drawRoundRect(pill, pill.height() / 2f, pill.height() / 2f, accentPaint)
         accentPaint.alpha = 255
-        drawIcon(canvas, R.drawable.ic_mic, pill.centerX(), midY, stripHeight * 0.44f, 0xFFFFFFFF.toInt())
+        drawIcon(canvas, R.drawable.ic_mic, pill.centerX(), midY, stripHeight * 0.44f, theme.onAccent)
         postInvalidateOnAnimation()
     }
 
@@ -545,22 +553,22 @@ class KeyboardView(context: Context) : View(context) {
                 KeyKind.ENTER -> {
                     val pill = RectF(kr.draw.left + pad, kr.draw.top + pad, kr.draw.right - pad, kr.draw.bottom - pad)
                     if (pressed) canvas.drawRoundRect(pill, corner, corner, pressedPaint) else canvas.drawRoundRect(pill, corner, corner, accentPaint)
-                    drawIcon(canvas, enterIcon.res, pill.centerX(), pill.centerY(), keyHeight * 0.46f, 0xFFFFFFFF.toInt())
+        drawIcon(canvas, enterIcon.res, pill.centerX(), pill.centerY(), keyHeight * 0.46f, theme.onAccent)
                 }
                 KeyKind.SHIFT -> {
                     if (pressed) canvas.drawRoundRect(kr.draw, corner, corner, pressedPaint)
-                    drawIcon(canvas, R.drawable.ic_shift, kr.draw.centerX(), kr.draw.centerY(), keyHeight * 0.5f, if (shift) C_ACCENT_TEXT else C_HINT)
+                    drawIcon(canvas, R.drawable.ic_shift, kr.draw.centerX(), kr.draw.centerY(), keyHeight * 0.5f, if (shift) theme.accentText else theme.hint)
                     if (shiftLock) {
                         canvas.drawCircle(kr.draw.centerX(), kr.draw.centerY() + keyHeight * 0.26f, 3f * density, accentPaint)
                     }
                 }
                 KeyKind.BACKSPACE -> {
                     if (pressed) canvas.drawRoundRect(kr.draw, corner, corner, pressedPaint)
-                    drawIcon(canvas, R.drawable.ic_backspace, kr.draw.centerX(), kr.draw.centerY(), keyHeight * 0.5f, C_HINT)
+                    drawIcon(canvas, R.drawable.ic_backspace, kr.draw.centerX(), kr.draw.centerY(), keyHeight * 0.5f, theme.hint)
                 }
                 KeyKind.LANG -> {
                     if (pressed) canvas.drawRoundRect(kr.draw, corner, corner, pressedPaint)
-                    drawIcon(canvas, R.drawable.ic_globe, kr.draw.centerX(), kr.draw.centerY(), keyHeight * 0.46f, C_HINT)
+                    drawIcon(canvas, R.drawable.ic_globe, kr.draw.centerX(), kr.draw.centerY(), keyHeight * 0.46f, theme.hint)
                 }
             }
         }
@@ -798,15 +806,6 @@ class KeyboardView(context: Context) : View(context) {
             !cjkMode && micRect.contains(x, y) -> ToolbarAction.MIC
             else -> null
         }
-    }
-    private companion object {
-        val C_BG = 0xFF111417.toInt()
-        val C_PILL = 0xFF3C4043.toInt()
-        val C_PRESSED = 0xFF5F6368.toInt()
-        val C_ACCENT_BG = 0xFF4C8DF6.toInt()
-        val C_TEXT = 0xFFE8EAED.toInt()
-        val C_HINT = 0xFF9AA0A6.toInt()
-        val C_ACCENT_TEXT = 0xFF8AB4F8.toInt()
     }
 }
 

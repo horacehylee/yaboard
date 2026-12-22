@@ -9,9 +9,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.horace.yaboard.PanelUi.dp
-import com.horace.yaboard.PanelUi.HINT
-import com.horace.yaboard.PanelUi.BG
-import com.horace.yaboard.PanelUi.ACCENT
 import org.json.JSONArray
 
 // Gboard-style emoji sheet: floats above the keyboard with recents on top,
@@ -19,6 +16,7 @@ import org.json.JSONArray
 // bottom. The keyboard below types into the search pill.
 class EmojiOverlay(
     context: Context,
+    private val theme: KeyboardTheme,
     private val prefs: SharedPreferences,
     private val onEmoji: (String) -> Unit,
 ) : LinearLayout(context) {
@@ -33,9 +31,9 @@ class EmojiOverlay(
     private val chipsRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
     private val searchPill = TextView(context).apply {
         textSize = 15f
-        setTextColor(HINT)
+        setTextColor(theme.hint)
         gravity = Gravity.CENTER_VERTICAL
-        background = PanelUi.pill(context, BG)
+        background = PanelUi.pill(context, theme.pill)
         setPadding(dp(context, 12), dp(context, 6), dp(context, 12), dp(context, 6))
     }
     private var query = ""
@@ -47,7 +45,7 @@ class EmojiOverlay(
         background = sheet(context)
         val pad = dp(context, 10)
         setPadding(pad, dp(context, 8), pad, dp(context, 6))
-        searchPill.setCompoundDrawablesRelativeWithIntrinsicBounds(PanelUi.drawable(context, R.drawable.ic_search, HINT, 18), null, null, null)
+        searchPill.setCompoundDrawablesRelativeWithIntrinsicBounds(PanelUi.drawable(context, R.drawable.ic_search, theme.hint, 18), null, null, null)
         searchPill.compoundDrawablePadding = dp(context, 8)
         recentStrip.addView(label("Recent"))
         recentStrip.addView(HorizontalScrollView(context).apply {
@@ -164,8 +162,8 @@ class EmojiOverlay(
             TextView(context).apply {
                 this.text = text
                 textSize = 13f
-                setTextColor(if (active) 0xFF0B0E11.toInt() else HINT)
-                background = PanelUi.pill(context, if (active) ACCENT else 0xFF2A2F34.toInt())
+                setTextColor(if (active) theme.onAccent else theme.hint)
+                background = PanelUi.pill(context, if (active) theme.accent else theme.pressed)
                 setPadding(dp(context, 12), dp(context, 5), dp(context, 12), dp(context, 5))
                 setOnClickListener { onClick() }
             },
@@ -177,7 +175,7 @@ class EmojiOverlay(
         val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         searchPill.layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         row.addView(searchPill)
-        row.addView(PanelUi.icon(context, R.drawable.ic_close, HINT).apply {
+        row.addView(PanelUi.icon(context, R.drawable.ic_close, theme.hint).apply {
             setPadding(dp(context, 12), dp(context, 6), dp(context, 4), dp(context, 6))
             setOnClickListener { reset() }
         })
@@ -186,7 +184,7 @@ class EmojiOverlay(
 
     private fun label(value: String): TextView = TextView(context).apply {
         text = value
-        setTextColor(HINT)
+        setTextColor(theme.hint)
         textSize = 13f
         setPadding(dp(context, 4), dp(context, 8), 0, dp(context, 2))
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(context, 24)).apply {
@@ -236,7 +234,7 @@ class EmojiOverlay(
         android.graphics.drawable.GradientDrawable().apply {
             // Toolbar-colored sheet: rounded top, square bottom so it reads
             // as a continuous extension of the keyboard below.
-            setColor(0xFF111417.toInt())
+            setColor(theme.toolbarBg)
             cornerRadii = floatArrayOf(
                 dp(context, 16).toFloat(), dp(context, 16).toFloat(),
                 dp(context, 16).toFloat(), dp(context, 16).toFloat(),
