@@ -7,6 +7,11 @@
         <item name="colorOnPrimaryContainer">@color/yb_on_primary_container</item>
         <item name="preferenceTheme">@style/PreferenceThemeOverlay</item>
         <item name="android:listSeparatorTextViewStyle">@style/Preference.YaBoard.CategoryHeader</item>
+
+        <!-- Transparent status bar lets the page background show through;
+             Material3 would otherwise paint it with colorPrimary. -->
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 
     <!-- The legacy preference category layout paints titles through the

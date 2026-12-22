@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Night copy of Theme.YaBoard: style items cannot be overridden per
+         qualifier, so the whole style is restated with dark status bar icons. -->
+    <style name="Theme.YaBoard" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/yb_primary</item>
+        <item name="colorOnPrimary">@color/yb_on_primary</item>
+        <item name="colorPrimaryContainer">@color/yb_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/yb_on_primary_container</item>
+        <item name="preferenceTheme">@style/PreferenceThemeOverlay</item>
+        <item name="android:listSeparatorTextViewStyle">@style/Preference.YaBoard.CategoryHeader</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

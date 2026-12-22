@@ -90,10 +90,10 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
     private val density = resources.displayMetrics.density
 
     // Key geometry matched to Gboard (52dp keys, 4dp row gap); the toolbar
-    // strip is slimmer than Gboard's 48dp and sits flush with the top of
-    // the keyboard surface.
+    // strip matches Gboard's 48dp and sits flush with the top of the
+    // keyboard surface.
     private val keyHeight = 52f * density
-    private val stripHeight = 44f * density
+    private val stripHeight = 48f * density
     private val gap = 4f * density
     private val pad = 7f * density
     private val corner = 10f * density
