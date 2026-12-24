@@ -126,6 +126,9 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
             appliedTheme = theme
             setInputView(buildInputView(theme))
         }
+        // Sheets never survive an input session change: every field starts
+        // from the language keyboard.
+        closePanels()
     }
 
     private fun currentTheme(): KeyboardTheme =
@@ -261,6 +264,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         // land without restarting the IME process, and always reopen on a
         // language keyboard, never the symbols page.
         mode = startupMode()
+        closePanels()
         symbolsOn = false
         symbolsTyped = false
         keyboard?.setSymbols(false)

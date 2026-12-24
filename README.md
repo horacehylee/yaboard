@@ -16,7 +16,7 @@ YaBoard takes the middle path. Everything runs on the phone:
 - **Voice dictation works offline.** Recognition streams through sherpa-onnx on the device. Five seconds of silence stops dictation automatically, so there is no stop button to hunt for.
 - **English and Traditional Chinese in one keyboard.** Keys show Cangjie radicals, Quick mode is one setting away, and output passes through a compact OpenCC dictionary to stay Traditional. Cangjie 3 keeps composing across characters, so 日十日一一女 offers 早晨, and the phrases you commit most get learned and top their codes next time. The globe key at the bottom left toggles between English and Chinese; the pill on the space bar shows the active mode.
 - **A clipboard with a memory.** Copying while the keyboard is up lands in a Gboard-style history page. Pin what matters, tap to paste, and unpinned items roll off after 1, 5 (default), or 30 days.
-- **Emoji search that keeps up.** A floating emoji sheet with recents, category chips, and keyword filtering. Type "laugh" or "confetti" to find the right one without scrolling.
+- **An emoji sheet that learns your favorites.** The sheet takes the keyboard's place, recents rank by how often you use them so your favorites keep their spot, and category chips jump between groups.
 - **Passwords it never sees.** YaBoard renders inline-autofill chips from your password manager (Bitwarden and friends). The manager draws the suggestion, so the keyboard never touches the credentials.
 
 Dictionaries are memory-mapped, so RAM stays close to the dictionary file sizes.
@@ -68,7 +68,11 @@ The toolbar clipboard icon opens the history page: pinned items on top, recent b
 
 ### Emoji
 
-The toolbar smiley opens a floating emoji sheet above the keyboard. Recent emoji sit on top, category chips jump between groups, and typing filters by keyword. Tapping an emoji inserts it and records it under Recent. The smiley button shows an accent pill while the sheet is open.
+The toolbar smiley opens an emoji sheet that takes the keyboard's place; the toolbar band stays exactly where it was, with a pill on the smiley while the sheet is open. Recent emoji rank by use count, so frequently used ones keep the position you learned; the strip re-sorts only when the sheet opens, never while you are tapping. Category chips jump between groups, and tapping an emoji inserts it and counts toward Recent.
+
+### Startup behavior
+
+Every keyboard launch must honor the startup setting: the keyboard opens on the language it resolves to (EN, Cangjie, Quick, or last used), the symbols page is never restored, and the emoji and clipboard sheets are always closed. This applies to a fresh field and to a relaunch after the keyboard was hidden. Sheets borrow the keyboard's slot, so a relaunch always resets the strip back to the typing surface. Any change to input startup must keep this invariant; it is enforced in `ImeService` (`onStartInputView` and `onWindowShown`).
 
 ### Icon
 
