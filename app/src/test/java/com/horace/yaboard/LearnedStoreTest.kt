@@ -71,13 +71,28 @@ class LearnedStoreTest {
         val dir: File = tmp.newFolder()
         val prefs = FakePrefs()
         val first = Learned(dir, prefs)
-        repeat(3) { first.learnVoice("see you later", chinese = false) }
+        repeat(6) { first.learnVoice("see you later", chinese = false) }
         first.flush()
 
         // Simulated process death: a brand new store over the same storage.
+        // Load decay halves the counts (6 -> 3), still enough to rank and
+        // to repair tokens.
         val second = Learned(dir, prefs)
         assertEquals(listOf("later" to 3), second.nextWords("you"))
         assertEquals("see you later", second.correctVoice("see yuo later", chinese = false))
+    }
+
+    @Test
+    fun `load decay halves counts and drops single-use typed combos`() {
+        val dir: File = tmp.newFolder()
+        val first = Learned(dir, FakePrefs())
+        repeat(4) { first.learnWord("hello") }
+        first.learnTyped("vkmo", "once")
+        first.flush()
+
+        val second = Learned(dir, FakePrefs())
+        assertEquals(listOf("hello" to 2), second.allWords())
+        assertEquals(0, second.typedCount("vkmo", "once"))
     }
 
     @Test
@@ -122,7 +137,8 @@ class LearnedStoreTest {
 
         store.flush()
         assertTrue(File(dir, "typed.tsv").readText().contains("ajammv\t早晨\t2"))
-        assertEquals(2, Learned(dir, FakePrefs()).typedCount("ajammv", "早晨"))
+        // Reload decay halves the combo (2 -> 1) but keeps it remembered.
+        assertEquals(1, Learned(dir, FakePrefs()).typedCount("ajammv", "早晨"))
     }
 
     @Test
@@ -166,7 +182,8 @@ class LearnedStoreTest {
         val prefs = FakePrefs()
         prefs.map["pick:legacy"] = 7
         val store = Learned(tmp.newFolder(), prefs)
-        assertEquals(listOf("legacy" to 7), store.allWords())
+        // Seeds decay like stored counts on load (7 -> 3).
+        assertEquals(listOf("legacy" to 3), store.allWords())
 
         store.learnWord("fresh")
         store.flush()

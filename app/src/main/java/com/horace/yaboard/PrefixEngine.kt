@@ -77,7 +77,7 @@ class PrefixEngine(
         val exacts = ArrayList<Candidate>()
         val partials = ArrayList<Candidate>()
         for ((word, hit) in hits) {
-            (if (hit.exact) exacts else partials).add(Candidate(word, hit.score))
+            (if (hit.exact) exacts else partials).add(Candidate(word, hit.score, fromExact = hit.exact))
         }
         val order = compareByDescending<Candidate> { it.score }.thenBy { it.word.length }
         exacts.sortWith(order)
@@ -94,7 +94,7 @@ class PrefixEngine(
             collectRecord(offsets[i], qb.size, picked, hits)
             i++
         }
-        return hits.map { Candidate(it.key, it.value.score) }
+        return hits.map { Candidate(it.key, it.value.score, fromExact = true) }
             .sortedWith(compareByDescending<Candidate> { it.score }.thenBy { it.word.length })
             .take(limit)
     }
@@ -109,6 +109,33 @@ class PrefixEngine(
             i++
         }
         return best
+    }
+
+    /** Weight of the best record whose key equals [prev] and word equals [next], or null. */
+    fun weightOfPair(prev: String, next: String): Double? {
+        if (prev.isEmpty() || next.isEmpty()) return null
+        val pb = prev.toByteArray(Charsets.UTF_8)
+        val nb = next.toByteArray(Charsets.UTF_8)
+        var i = lowerBound(pb)
+        var best: Double? = null
+        while (i < offsets.size && compareKey(offsets[i], pb) == 0) {
+            var end = i
+            while (bytes[end] != '\n'.code.toByte()) end++
+            var tab1 = i
+            while (bytes[tab1] != '\t'.code.toByte()) tab1++
+            var tab2 = end - 1
+            while (bytes[tab2] != '\t'.code.toByte()) tab2--
+            if (tab2 - tab1 - 1 == nb.size && bytesMatch(tab1 + 1, nb)) {
+                best = maxOf(best ?: 0.0, parseWeight(tab2 + 1, end).toDouble())
+            }
+            i++
+        }
+        return best
+    }
+
+    private fun bytesMatch(start: Int, expected: ByteArray): Boolean {
+        for (j in expected.indices) if (bytes[start + j] != expected[j]) return false
+        return true
     }
 
     /** True when a record key equals the query exactly (autocorrect guard). */

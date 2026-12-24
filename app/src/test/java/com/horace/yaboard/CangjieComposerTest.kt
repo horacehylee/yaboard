@@ -25,7 +25,7 @@ class CangjieComposerTest {
 
     @Test
     fun `concatenated codes compose a phrase candidate`() {
-        val composer = CangjieComposer(chars, listOf(phrases), picked = { 0 }, typed = { _, _ -> 0 })
+        val composer = CangjieComposer(chars, listOf(phrases), engine(), picked = { 0 }, typed = { _, _ -> 0 })
 
         val top = composer.candidates("ajammv").first()
 
@@ -39,6 +39,7 @@ class CangjieComposerTest {
         val composer = CangjieComposer(
             engine("a\t日\t90", "aa\t昌\t85"),
             listOf(engine()),
+            engine(),
             picked = { 0 },
             typed = { _, _ -> 0 },
         )
@@ -50,7 +51,7 @@ class CangjieComposerTest {
 
     @Test
     fun `a mistyped radical still lands the phrase`() {
-        val composer = CangjieComposer(chars, listOf(phrases), picked = { 0 }, typed = { _, _ -> 0 })
+        val composer = CangjieComposer(chars, listOf(phrases), engine(), picked = { 0 }, typed = { _, _ -> 0 })
 
         // 晨 is ammv; the v arrived as w.
         val top = composer.candidates("ajamwv").first()
@@ -65,6 +66,7 @@ class CangjieComposerTest {
         val composer = CangjieComposer(
             chars2,
             listOf(engine()),
+            engine(),
             picked = { 0 },
             typed = { code, word -> if (code == "vkmonkrm" && word == "好久") 2 else 0 },
         )
@@ -76,7 +78,7 @@ class CangjieComposerTest {
 
     @Test
     fun `unmatched trailing codes commit the longest partial`() {
-        val composer = CangjieComposer(chars, listOf(phrases), picked = { 0 }, typed = { _, _ -> 0 })
+        val composer = CangjieComposer(chars, listOf(phrases), engine(), picked = { 0 }, typed = { _, _ -> 0 })
 
         val top = composer.candidates("ajzzz").first()
 
@@ -88,7 +90,8 @@ class CangjieComposerTest {
     fun `shipped tables compose 早晨 from its codes`() {
         val chars = PrefixEngine(asset("cangjie3.tsv"), typoTolerance = true)
         val phrases = PrefixEngine(asset("cangjie3-phrases.tsv"))
-        val composer = CangjieComposer(chars, listOf(phrases), picked = { 0 }, typed = { _, _ -> 0 })
+        val bigrams = PrefixEngine(asset("cangjie3-bigrams.tsv"))
+        val composer = CangjieComposer(chars, listOf(phrases), bigrams, picked = { 0 }, typed = { _, _ -> 0 })
 
         val top = composer.candidates("ajammv").first()
 
@@ -103,10 +106,49 @@ class CangjieComposerTest {
         // top its radical chains (人+魟+好).
         val chars = PrefixEngine(asset("cangjie3.tsv"), typoTolerance = true)
         val phrases = PrefixEngine(asset("cangjie3-phrases.tsv"))
-        val composer = CangjieComposer(chars, listOf(phrases), picked = { 0 }, typed = { _, _ -> 0 })
+        val composer = CangjieComposer(chars, listOf(phrases), engine(), picked = { 0 }, typed = { _, _ -> 0 })
 
         assertEquals("你", composer.candidates("onf").first().word)
         assertEquals("你好", composer.candidates("onfvnd").first().word)
+    }
+
+    @Test
+    fun `bigram weight reorders char chains`() {
+        val chars = engine("oa\t你\t90", "ob\t好\t90", "ob\t們\t85")
+        val learned = CangjieComposer(chars, listOf(engine()), engine("你\t們\t500"), picked = { 0 }, typed = { _, _ -> 0 })
+        assertEquals("你們", learned.candidates("oaob").first().word)
+
+        val plain = CangjieComposer(chars, listOf(engine()), engine(), picked = { 0 }, typed = { _, _ -> 0 })
+        assertEquals("你好", plain.candidates("oaob").first().word)
+    }
+
+    @Test
+    fun `shipped tables pin exact full-code chars and phrases`() {
+        val chars = PrefixEngine(asset("cangjie3.tsv"), typoTolerance = true)
+        val phrases = listOf(
+            PrefixEngine(asset("cangjie3-phrases.tsv")),
+            PrefixEngine(asset("cangjie3-cantonese.tsv")),
+        )
+        val composer = CangjieComposer(chars, phrases, PrefixEngine(asset("cangjie3-bigrams.tsv")), picked = { 0 }, typed = { _, _ -> 0 })
+
+        // oin is 今's exact code; radical re-reads (人+之) must stay below.
+        assertEquals("今", composer.candidates("oin").first().word)
+        assertEquals("今日", composer.candidates("oina").first().word)
+        // srh is a partial code of 聖; its own merit still leads.
+        assertEquals("聖", composer.candidates("srh").first().word)
+    }
+
+    @Test
+    fun `continuation chips surface the next char of known phrases`() {
+        val chars = PrefixEngine(asset("cangjie3.tsv"), typoTolerance = true)
+        val phrases = listOf(
+            PrefixEngine(asset("cangjie3-phrases.tsv")),
+            PrefixEngine(asset("cangjie3-cantonese.tsv")),
+        )
+        val composer = CangjieComposer(chars, phrases, PrefixEngine(asset("cangjie3-bigrams.tsv")), picked = { 0 }, typed = { _, _ -> 0 })
+
+        assertEquals("誕", composer.continuationChips("聖", "srhg").first())
+        assertEquals(emptyList<String>(), composer.continuationChips("聖", ""))
     }
 
     private fun engine(vararg rows: String) =
@@ -119,12 +161,14 @@ class CangjieComposerTest {
             PrefixEngine(asset("cangjie3-phrases.tsv")),
             PrefixEngine(asset("cangjie3-cantonese.tsv")),
         )
-        val composer = CangjieComposer(chars, phrases, picked = { 0 }, typed = { _, _ -> 0 })
+        val composer = CangjieComposer(chars, phrases, PrefixEngine(asset("cangjie3-bigrams.tsv")), picked = { 0 }, typed = { _, _ -> 0 })
 
-        // 唔該 lives only in the Cantonese table; 嘅 is starved in the char
-        // table (weight 6) but huge in the Cantonese corpus.
+        // 唔該 lives only in the Cantonese table; Cantonese particles now
+        // carry their corpus weight inside the char table itself (嘅 = raiu,
+        // 嘢 = rwgn per ibus).
         assertEquals("唔該", composer.candidates("rmmryryvo").first().word)
         assertEquals("嘅", composer.candidates("raiu").first().word)
+        assertEquals("嘢", composer.candidates("rwgn").first().word)
     }
 
     private fun asset(name: String): String {

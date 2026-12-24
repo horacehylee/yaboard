@@ -10,10 +10,16 @@ import kotlin.math.ln
  * key, the chain fuses into that word so radical soups never rival phrases,
  * and full-code commits the user made before boost their usual combos
  * (see Learned.learnTyped).
+ *
+ * Ranking rules that keep the strip intuitive: a buffer that exactly matches
+ * a char or phrase key pins that candidate (full-code intent beats soup),
+ * one-letter segments only match the radicals themselves, and chain joints
+ * score with a char-bigram model so real sequences outrank junk.
  */
 class CangjieComposer(
     private val chars: PrefixEngine,
     private val phrases: List<PrefixEngine>,
+    private val bigrams: PrefixEngine,
     private val picked: (String) -> Int,
     private val typed: (code: String, phrase: String) -> Int,
 ) {
@@ -23,10 +29,15 @@ class CangjieComposer(
         val q = code.lowercase()
         val merged = HashMap<String, Candidate>()
         for (c in phraseWords(q, limit)) {
-            putMax(merged, Candidate(c.word, lnNode(c.score) + typedBoost(q, c.word), q.length))
+            putMax(merged, Candidate(c.word, lnNode(c.score) + EXACT_PIN + typedBoost(q, c.word), q.length, fromExact = true))
+        }
+        // The whole buffer is a char key: pin it (oin pins 今 above chains
+        // like 人永 that reinterpret the code as radicals + prefix chars).
+        for (c in chars.exactWords(q, picked, limit)) {
+            putMax(merged, Candidate(c.word, lnNode(c.score) + EXACT_PIN + typedBoost(q, c.word), q.length, fromExact = true))
         }
         for (b in beams(q)) {
-            putMax(merged, Candidate(b.text, b.score + typedBoost(b.code, b.text), b.consumed))
+            putMax(merged, Candidate(b.text, b.score + typedBoost(b.code, b.text), b.consumed, fromExact = b.keyExact))
         }
         return merged.values
             .sortedWith(compareByDescending<Candidate> { it.score }.thenBy { it.word.length })
@@ -39,12 +50,13 @@ class CangjieComposer(
         val score: Double,
         val consumed: Int,
         val exact: Boolean,
+        val keyExact: Boolean,
         val segments: Int,
     )
 
     private fun beams(q: String): List<Beam> {
         val at = HashMap<Int, MutableList<Beam>>()
-        at[0] = mutableListOf(Beam("", "", 0.0, 0, exact = true, segments = 0))
+        at[0] = mutableListOf(Beam("", "", 0.0, 0, exact = true, keyExact = true, segments = 0))
         for (pos in 0 until q.length) {
             val starts = at[pos] ?: continue
             starts.sortByDescending { it.score }
@@ -58,6 +70,10 @@ class CangjieComposer(
                     if (len == 1 && beam.segments > 0) continue
                     var fuzzy = false
                     var options = chars.candidates(seg, picked, limit = SEGMENT_CANDIDATES, typoScan = false)
+                    // A one-letter segment is the radical itself; prefix hits
+                    // of one letter are five-letter codes (緊) masquerading
+                    // as 尸 and poisoning every chain after it.
+                    if (len == 1) options = options.filter { it.fromExact }
                     if (options.isEmpty() && seg.length >= FUZZY_MIN) {
                         // A segment matching nothing is usually a mistyped
                         // radical; one bounded edit recovers the char.
@@ -72,13 +88,15 @@ class CangjieComposer(
                         // pruning raw sums first would drop single-char parses
                         // whenever chains of common chars accumulate more log
                         // weight (人+愻 beating 你).
+                        val chainPenalty = if (beam.segments > 0) CHAIN_PENALTY else 0.0
                         at2.add(
                             Beam(
                                 code,
                                 beam.text + c.word,
-                                beam.score + lnNode(c.score) - if (beam.segments > 0) CHAIN_PENALTY else 0.0,
+                                beam.score + lnNode(c.score) - chainPenalty + bigramTerm(beam.text, c.word),
                                 pos + len,
                                 exact = beam.exact && !fuzzy,
+                                keyExact = beam.keyExact && !fuzzy && c.fromExact,
                                 segments = beam.segments + 1,
                             ),
                         )
@@ -96,6 +114,7 @@ class CangjieComposer(
                                     lnNode(fused.score),
                                     pos + len,
                                     exact = beam.exact && !fuzzy,
+                                    keyExact = true,
                                     segments = 1,
                                 ),
                             )
@@ -124,6 +143,33 @@ class CangjieComposer(
     private fun typedBoost(code: String, word: String): Double =
         Learned.WORD_SCORE * typed(code, word) / 3.0
 
+    // Character-bigram language model over chain joints: real sequences
+    // (聖誕) outscore soup (聖部), unknown pairs pay a small penalty.
+    private fun bigramTerm(prevText: String, next: String): Double {
+        if (prevText.isEmpty() || next.length != 1) return 0.0
+        val weight = bigrams.weightOfPair(prevText.takeLast(1), next) ?: return -BIGRAM_MISS
+        return lnNode(weight) * BIGRAM_GAIN
+    }
+
+    /**
+     * Next-word chips from the phrase tables: phrases whose code starts with
+     * the committed word's code, each hit's remainder as a chip (聖 with
+     * code srhg surfaces 誕 from 聖誕, 賢 from 聖賢...).
+     */
+    fun continuationChips(lastWord: String, lastCode: String): List<String> {
+        if (lastWord.isEmpty() || lastCode.isEmpty()) return emptyList()
+        val out = ArrayList<String>()
+        val hits = phrases.flatMap { it.candidates(lastCode.lowercase(), picked, limit = 12) }
+            .sortedByDescending { it.score }
+        for (c in hits) {
+            if (!c.word.startsWith(lastWord) || c.word.length <= lastWord.length) continue
+            val rest = c.word.substring(lastWord.length)
+            if (out.none { it == rest }) out.add(rest)
+            if (out.size >= CHIP_LIMIT) return out
+        }
+        return out
+    }
+
     /** Exact phrase-key hits across every phrase table, best first. */
     private fun phraseWords(q: String, limit: Int): List<Candidate> =
         phrases.flatMap { it.exactWords(q, picked, limit) }
@@ -135,7 +181,9 @@ class CangjieComposer(
 
     private fun putMax(merged: HashMap<String, Candidate>, c: Candidate) {
         val existing = merged[c.word]
-        if (existing == null || c.score > existing.score) merged[c.word] = c
+        if (existing == null || c.score > existing.score) {
+            merged[c.word] = c.copy(fromExact = c.fromExact || existing?.fromExact == true)
+        }
     }
 
     companion object {
@@ -144,5 +192,9 @@ class CangjieComposer(
         private const val SEGMENT_CANDIDATES = 6
         private const val FUZZY_MIN = 3
         private const val CHAIN_PENALTY = 7.0
+    private const val EXACT_PIN = 1.0
+    private const val BIGRAM_GAIN = 0.2
+    private const val BIGRAM_MISS = 1.5
+    private const val CHIP_LIMIT = 8
     }
 }

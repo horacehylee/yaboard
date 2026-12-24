@@ -17,7 +17,14 @@ import android.view.View
 import kotlin.math.max
 import kotlin.math.min
 
-data class Candidate(val word: String, val score: Double, val consumed: Int = 0)
+data class Candidate(
+    val word: String,
+    val score: Double,
+    val consumed: Int = 0,
+    // True when the candidate matched a dictionary key exactly; commits of
+    // anything else never reach the learner.
+    val fromExact: Boolean = false,
+)
 
 interface KeyboardListener {
     fun onKey(output: String)

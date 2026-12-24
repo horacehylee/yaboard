@@ -165,7 +165,26 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
             for (parts in lines(phraseFile)) if (parts.size == 2) {
                 parts[1].toIntOrNull()?.let { phrases[parts[0]] = it }
             }
+            // Session decay: halve counts so stale picks fade instead of
+            // ruling rankings forever; recent use re-earns them. Voice
+            // phrases stay untouched (they are user corrections, not
+            // frequency), and one-use typed combos drop entirely.
+            decayCounts(words)
+            for (nexts in bigrams.values) decayCounts(nexts)
+            for (nexts in typed.values) {
+                for (key in nexts.keys.toList()) {
+                    val halved = (nexts[key] ?: 0) / 2
+                    if (halved == 0) nexts.remove(key) else nexts[key] = halved
+                }
+            }
+            wordsDirty = words.isNotEmpty()
+            bigramsDirty = bigrams.isNotEmpty()
+            typedDirty = typed.isNotEmpty()
         }
+    }
+
+    private fun <K> decayCounts(map: HashMap<K, Int>) {
+        for (key in map.keys) map[key] = maxOf(1, (map[key] ?: 0) / 2)
     }
 
     /** One more use of a committed word. Counts persist in words.tsv for boosts. */

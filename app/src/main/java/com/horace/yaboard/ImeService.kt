@@ -47,6 +47,8 @@ class ImeService : InputMethodService(), KeyboardListener {
     private var candidates: List<Candidate> = emptyList()
     private val buffer = StringBuilder()
     private var lastCommitted = ""
+    // Codes the last commit consumed; phrase-table prefix source for chips.
+    private var lastCommittedCode = ""
     private var lastCorrection: Pair<String, String>? = null
 
     private var keyboard: KeyboardView? = null
@@ -68,6 +70,7 @@ class ImeService : InputMethodService(), KeyboardListener {
                 engine("cangjie3-phrases.tsv"),
                 engine("cangjie3-cantonese.tsv"),
             ),
+            bigrams = engine("cangjie3-bigrams.tsv"),
             picked = learned::countOf,
             typed = learned::typedCount,
         )
@@ -469,6 +472,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         mode = if (mode == Mode.EN) chosenCjk() else Mode.EN
         prefs.edit().putString("mode", mode.persist).apply()
         lastCommitted = ""
+        lastCommittedCode = ""
         lastCorrection = null
         clearBuffer()
         keyboard?.setMode(mode.label, mode.cjk)
@@ -514,9 +518,14 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
             }
             buffer.isNotEmpty() -> {
                 val top = candidates.firstOrNull()
+                // Space commits the top candidate; only an exact full-code
+                // match teaches the learner, so partial soup committed in a
+                // hurry can never poison later rankings.
+                val learn = top != null && top.fromExact && top.consumed == buffer.length
                 commitCjk(
                     top?.word ?: buffer.toString(),
                     top?.consumed?.takeIf { it > 0 } ?: buffer.length,
+                    learn,
                 )
             }
             else -> currentInputConnection?.commitText(" ", 1)
@@ -562,7 +571,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         } else {
             val consumed = candidates.firstOrNull { it.word == word }?.consumed?.takeIf { it > 0 }
                 ?: buffer.length
-            commitCjk(word, consumed)
+            commitCjk(word, consumed, learn = true)
         }
         refreshCandidates()
     }
@@ -706,13 +715,17 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
     }
 
     // After a commit the strip shows next-word chips: learned bigrams first,
-    // then the hand-curated Chinese predictions the store has not seen yet.
+    // then phrase-table continuations of what was just typed (聖 surfaces
+    // 誕 from 聖誕), then the hand-curated Chinese predictions.
     private fun nextChips(): List<Candidate> {
         val chips = ArrayList<Candidate>()
         for ((word, count) in learned.nextWords(lastCommitted)) {
             chips.add(Candidate(word, if (mode.cjk) Learned.BIGRAM_SCORE * count else count.toDouble()))
         }
         if (mode.cjk) {
+            for (word in cangjieComposer.continuationChips(lastCommitted, lastCommittedCode)) {
+                if (chips.none { it.word == word }) chips.add(Candidate(word, Learned.BIGRAM_SCORE / 2))
+            }
             for (word in Predictions.forWord(lastCommitted)) {
                 if (chips.none { it.word == word }) chips.add(Candidate(word, 1.0))
             }
@@ -720,21 +733,25 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         return chips
     }
 
-    // Commits a Chinese composition (phrase or char chain), learns the
-    // adjacent char pairs for next-word chips and, on a full code, the combo
-    // itself. Codes the candidate did not consume keep composing, Gboard
-    // style. The code preview lives on the keyboard's own row, never in
-    // the field.
-    private fun commitCjk(word: String, consumed: Int) {
+    // Commits a Chinese composition (phrase or char chain). Learning fires
+    // only when [learn] says the commit was a deliberate exact pick: the
+    // word, its adjacent char pairs for next-word chips, and on a full code
+    // the combo itself. Codes the candidate did not consume keep composing,
+    // Gboard style. The code preview lives on the keyboard's own row, never
+    // in the field.
+    private fun commitCjk(word: String, consumed: Int, learn: Boolean) {
         currentInputConnection?.commitText(word, 1)
-        learned.learnWord(word)
-        for (i in 0 until word.length - 1) {
-            learned.learnBigram(word[i].toString(), word[i + 1].toString())
-        }
         lastCommitted = word
         val take = consumed.coerceAtMost(buffer.length)
         val code = buffer.take(take).toString()
-        if (take == buffer.length) learned.learnTyped(code, word)
+        lastCommittedCode = code
+        if (learn) {
+            learned.learnWord(word)
+            for (i in 0 until word.length - 1) {
+                learned.learnBigram(word[i].toString(), word[i + 1].toString())
+            }
+            if (take == buffer.length) learned.learnTyped(code, word)
+        }
         buffer.delete(0, take)
         if (buffer.isEmpty()) clearBuffer() else {
             chipView?.code = buffer.map { Layouts.radicals[it] ?: it }.joinToString("")

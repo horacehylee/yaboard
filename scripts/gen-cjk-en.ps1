@@ -1,4 +1,5 @@
-﻿# Builds app/src/main/assets/cangjie3.tsv and english.tsv.
+﻿# Builds app/src/main/assets cangjie3.tsv, cangjie3-phrases.tsv,
+# cangjie3-cantonese.tsv, cangjie3-bigrams.tsv, quick3.tsv and english.tsv.
 # Same key\word\weight format the prefix engine reads.
 
 $ErrorActionPreference = 'Stop'
@@ -14,15 +15,31 @@ function Sort-And-Write($map, $dest) {
     Write-Output "$dest entries $($rows.Count)"
 }
 
+# Every table shares one weight scale, log10(frequency + 1) * 100, so the
+# composer's ln() comparisons never mix units. ibus popularity ranks only
+# fill chars the corpora never mention.
+function ToWeight($freq) { [int][Math]::Round([Math]::Log10($freq + 1) * 100) }
+
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $assets = Join-Path $root 'app\src\main\assets'
 New-Item -ItemType Directory -Force $assets | Out-Null
 
-# Cangjie 3: code\tword\tfreq
+# --- Sources ---------------------------------------------------------------
+
 $cjSrc = Join-Path $env:TEMP 'cangjie3.txt'
 if (-not (Test-Path $cjSrc)) {
     Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/definite/ibus-table-chinese/master/tables/cangjie/cangjie3.txt' -OutFile $cjSrc
 }
+$essaySrc = Join-Path $env:TEMP 'essay.txt'
+if (-not (Test-Path $essaySrc)) {
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/rime/rime-essay/master/essay.txt' -OutFile $essaySrc
+}
+$cantoSrc = Join-Path $env:TEMP 'essay-cantonese.txt'
+if (-not (Test-Path $cantoSrc)) {
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/rime/rime-cantonese/master/essay-cantonese.txt' -OutFile $cantoSrc
+}
+
+# ibus Cangjie 3: code\word\tfreq
 $cjMap = @{}
 $inTable = $false
 foreach ($line in [IO.File]::ReadAllLines($cjSrc)) {
@@ -44,87 +61,116 @@ foreach ($line in [IO.File]::ReadAllLines($cjSrc)) {
     $id = "$code|$word"
     if (-not $cjMap.ContainsKey($id) -or $cjMap[$id] -lt $freq) { $cjMap[$id] = $freq }
 }
+
+# Corpus word frequencies; the max per word across both corpora wins.
+function Load-Corpus($src) {
+    $map = @{}
+    foreach ($line in [IO.File]::ReadAllLines($src)) {
+        $f = $line -split "`t"
+        if ($f.Count -lt 2) { continue }
+        $word = $f[0].Trim()
+        $freq = 0L
+        if ($word.Length -eq 0 -or -not [long]::TryParse($f[1].Trim(), [ref]$freq)) { continue }
+        if (-not $map.ContainsKey($word) -or $map[$word] -lt $freq) { $map[$word] = $freq }
+    }
+    return $map
+}
+$essay = Load-Corpus $essaySrc
+$canto = Load-Corpus $cantoSrc
+
+# --- Characters ------------------------------------------------------------
+
+# Single-char corpus counts land in the char table so Cantonese particles
+# (嘅 咗 啲) rank under their own codes; the phrase tables stay multi-char.
+$corpusChar = @{}
+foreach ($corpus in @($essay, $canto)) {
+    foreach ($kv in $corpus.GetEnumerator()) {
+        if ($kv.Key.Length -ne 1) { continue }
+        if (-not $corpusChar.ContainsKey($kv.Key) -or $corpusChar[$kv.Key] -lt $kv.Value) {
+            $corpusChar[$kv.Key] = $kv.Value
+        }
+    }
+}
 # Prefer short full codes inside the same weight.
 $cjWeighted = @{}
 foreach ($kv in $cjMap.GetEnumerator()) {
     $parts = $kv.Key -split '\|', 2
-    $cjWeighted[$kv.Key] = $kv.Value - $parts[0].Length
+    $corpusFreq = [double]0
+    if ($corpusChar.ContainsKey($parts[1])) { $corpusFreq = $corpusChar[$parts[1]] }
+    $freq = [Math]::Max([double]$kv.Value, [double]$corpusFreq)
+    $cjWeighted[$kv.Key] = (ToWeight $freq) - $parts[0].Length
 }
 Sort-And-Write $cjWeighted (Join-Path $assets 'cangjie3.tsv')
 
-# Cangjie 3 phrases: rime-essay word frequencies keyed by the concatenated
-# per-character codes, so the composer can rank char chains against real
-# words. Essay is Traditional natively, so no s2t conversion runs here.
-# Only phrases at or above $minPhraseFreq make the asset: the long tail is
-# noise the composer's char chains already cover, and the frequency cut
-# keeps the APK small.
-$minPhraseFreq = 1000
-$essaySrc = Join-Path $env:TEMP 'essay.txt'
-if (-not (Test-Path $essaySrc)) {
-    Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/rime/rime-essay/master/essay.txt' -OutFile $essaySrc
-}
+# Best code per char on the new scale keys phrases and bigrams.
 $charCode = @{}
-foreach ($kv in $cjMap.GetEnumerator()) {
+foreach ($kv in $cjWeighted.GetEnumerator()) {
     $parts = $kv.Key -split '\|', 2
-    $w = $kv.Value - $parts[0].Length
-    if (-not $charCode.ContainsKey($parts[1]) -or $charCode[$parts[1]][0] -lt $w) {
-        $charCode[$parts[1]] = @($w, $parts[0])
+    if (-not $charCode.ContainsKey($parts[1]) -or $charCode[$parts[1]][0] -lt $kv.Value) {
+        $charCode[$parts[1]] = @($kv.Value, $parts[0])
     }
 }
-$phraseMap = @{}
-foreach ($line in [IO.File]::ReadAllLines($essaySrc)) {
-    $f = $line -split "`t"
-    if ($f.Count -lt 2) { continue }
-    $word = $f[0].Trim()
-    if ($word.Length -lt 2 -or $word.Length -gt 4) { continue }
-    $freq = 0L
-    if (-not [long]::TryParse($f[1].Trim(), [ref]$freq) -or $freq -lt $minPhraseFreq) { continue }
-    $code = ''
-    $ok = $true
-    foreach ($ch in $word.ToCharArray()) {
-        $key = $ch.ToString()
-        if (-not $charCode.ContainsKey($key)) { $ok = $false; break }
-        $code += $charCode[$key][1]
-    }
-    if (-not $ok) { continue }
-    $w = [Math]::Min(100000.0, [Math]::Round($freq / 10.0))
-    $id = "$code|$word"
-    if (-not $phraseMap.ContainsKey($id) -or $phraseMap[$id] -lt $w) { $phraseMap[$id] = $w }
-}
-Sort-And-Write $phraseMap (Join-Path $assets 'cangjie3-phrases.tsv')
 
-# Cangjie 3 Cantonese phrases: CanCLID rime-cantonese word frequencies
-# (CC BY 4.0), Traditional Cantonese natively. Covers HK-only words the
-# mainland-flavored essay corpus misses, and single chars like 嘅 咗 啲
-# that ibus rates near zero, so they rank under their own codes.
-$cantoSrc = Join-Path $env:TEMP 'essay-cantonese.txt'
-if (-not (Test-Path $cantoSrc)) {
-    Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/rime/rime-cantonese/master/essay-cantonese.txt' -OutFile $cantoSrc
-}
-$minCantoFreq = 1000
-$cantoMap = @{}
-foreach ($line in [IO.File]::ReadAllLines($cantoSrc)) {
-    $f = $line -split "`t"
-    if ($f.Count -lt 2) { continue }
-    $word = $f[0].Trim()
-    if ($word.Length -lt 1 -or $word.Length -gt 4) { continue }
-    $freq = 0L
-    if (-not [long]::TryParse($f[1].Trim(), [ref]$freq) -or $freq -lt $minCantoFreq) { continue }
-    $code = ''
-    $ok = $true
-    foreach ($ch in $word.ToCharArray()) {
-        $key = $ch.ToString()
-        if (-not $charCode.ContainsKey($key)) { $ok = $false; break }
-        $code += $charCode[$key][1]
-    }
-    if (-not $ok) { continue }
-    $w = [Math]::Min(100000.0, [Math]::Round($freq / 10.0))
-    $id = "$code|$word"
-    if (-not $cantoMap.ContainsKey($id) -or $cantoMap[$id] -lt $w) { $cantoMap[$id] = $w }
-}
-Sort-And-Write $cantoMap (Join-Path $assets 'cangjie3-cantonese.tsv')
+# --- Phrases ---------------------------------------------------------------
 
-# Quick (速成): first + last code letter of each Cangjie3 entry.
+# Corpus word frequencies keyed by concatenated per-character codes, so the
+# composer ranks char chains against real words. Both corpora are
+# Traditional natively. Multi-char only (the char table owns single chars);
+# the frequency cut keeps the APK small.
+$minPhraseFreq = 1000
+function Build-PhraseMap($corpus, $minFreq) {
+    $map = @{}
+    foreach ($kv in $corpus.GetEnumerator()) {
+        $word = $kv.Key
+        if ($word.Length -lt 2 -or $word.Length -gt 4 -or $kv.Value -lt $minFreq) { continue }
+        $code = ''
+        $ok = $true
+        foreach ($ch in $word.ToCharArray()) {
+            $key = $ch.ToString()
+            if (-not $charCode.ContainsKey($key)) { $ok = $false; break }
+            $code += $charCode[$key][1]
+        }
+        if (-not $ok) { continue }
+        $id = "$code|$word"
+        $w = ToWeight $kv.Value
+        if (-not $map.ContainsKey($id) -or $map[$id] -lt $w) { $map[$id] = $w }
+    }
+    return $map
+}
+Sort-And-Write (Build-PhraseMap $essay $minPhraseFreq) (Join-Path $assets 'cangjie3-phrases.tsv')
+Sort-And-Write (Build-PhraseMap $canto $minPhraseFreq) (Join-Path $assets 'cangjie3-cantonese.tsv')
+
+# --- Character bigrams -----------------------------------------------------
+
+# Adjacent pairs inside corpus words, keyed by the first char. The composer
+# adds ln weight per chain joint and a small penalty when a pair is unknown,
+# so soup like 人永 loses to real sequences such as 聖誕.
+$minBigramFreq = 200
+$bigramMap = @{}
+foreach ($corpus in @($essay, $canto)) {
+    foreach ($kv in $corpus.GetEnumerator()) {
+        $word = $kv.Key
+        if ($word.Length -lt 2 -or $word.Length -gt 6) { continue }
+        $chars = $word.ToCharArray()
+        for ($i = 0; $i -lt $chars.Length - 1; $i++) {
+            $id = "$($chars[$i])|$($chars[$i + 1])"
+            if (-not $bigramMap.ContainsKey($id)) { $bigramMap[$id] = [long]0 }
+            $bigramMap[$id] += $kv.Value
+        }
+    }
+}
+$bigramWeighted = @{}
+foreach ($kv in $bigramMap.GetEnumerator()) {
+    if ($kv.Value -lt $minBigramFreq) { continue }
+    $bigramWeighted[$kv.Key] = ToWeight $kv.Value
+}
+Sort-And-Write $bigramWeighted (Join-Path $assets 'cangjie3-bigrams.tsv')
+Write-Output "bigram pairs raw $($bigramMap.Count) kept $($bigramWeighted.Count)"
+
+# --- Quick (速成) ----------------------------------------------------------
+
+# First + last code letter of each Cangjie3 entry, ranked by ibus freq;
+# quick candidates never mix with the composer, so the old scale stays.
 $quickMap = @{}
 $bestCode = @{}
 foreach ($kv in $cjMap.GetEnumerator()) {
@@ -159,7 +205,9 @@ foreach ($word in $commonWeights.Keys) {
 }
 Sort-And-Write $quickMap (Join-Path $assets 'quick3.tsv')
 
-# English: rank-based weights from google-10000-english
+# --- English ---------------------------------------------------------------
+
+# Rank-based weights from google-10000-english
 $enSrc = Join-Path $env:TEMP 'google-10000-english-usa.txt'
 if (-not (Test-Path $enSrc)) {
     Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/first20hours/google-10000-english/master/google-10000-english-usa.txt' -OutFile $enSrc
