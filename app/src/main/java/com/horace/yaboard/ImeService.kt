@@ -398,19 +398,22 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         }
         // Comma and period are word terminators, not word content: the typed
         // word gets its normal commit (autocorrect for English, top candidate
-        // for Chinese) and the punctuation lands right after it.
-        if ((output == "," || output == ".") && buffer.isNotEmpty()) {
+        // for Chinese) and the punctuation lands right after it. With nothing
+        // buffered the punctuation goes straight into the field, like space.
+        if (output == "," || output == ".") {
             lastCorrection = null
-            if (mode == Mode.EN) {
-                commitFinal(displayWord(autocorrect(buffer.toString())))
-            } else {
-                val top = candidates.firstOrNull()
-                val learn = top != null && top.fromExact && top.consumed == buffer.length
-                commitCjk(
-                    top?.word ?: buffer.toString(),
-                    top?.consumed?.takeIf { it > 0 } ?: buffer.length,
-                    learn,
-                )
+            if (buffer.isNotEmpty()) {
+                if (mode == Mode.EN) {
+                    commitFinal(displayWord(autocorrect(buffer.toString())))
+                } else {
+                    val top = candidates.firstOrNull()
+                    val learn = top != null && top.fromExact && top.consumed == buffer.length
+                    commitCjk(
+                        top?.word ?: buffer.toString(),
+                        top?.consumed?.takeIf { it > 0 } ?: buffer.length,
+                        learn,
+                    )
+                }
             }
             currentInputConnection?.commitText(output, 1)
             clearBuffer()
