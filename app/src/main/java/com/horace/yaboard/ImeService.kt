@@ -53,6 +53,9 @@ class ImeService : InputMethodService(), KeyboardListener {
     // Codes the last commit consumed; phrase-table prefix source for chips.
     private var lastCommittedCode = ""
     private var lastCorrection: Pair<String, String>? = null
+    // Field-emptiness seen at the last selection update; a transition to
+    // empty means the app (send button, programmatic clear) rewrote the field.
+    private var fieldWasEmpty = true
 
     private var keyboard: KeyboardView? = null
     private var chipView: ComposeChipView? = null
@@ -325,7 +328,40 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
             clearBuffer()
         }
         clearAutofillRow()
+        checkExternalClear()
         updateEnterIcon()
+    }
+
+    // Gboard behavior: app-side actions (send button, programmatic clear)
+    // rewrite the field without IME edits, arriving as a selection update or
+    // a full input restart. Either way, a field that just went empty means
+    // composing state and last-word chips are stale, so drop them.
+    private fun checkExternalClear() {
+        val fieldEmpty = isFieldEmpty()
+        if (!fieldWasEmpty && fieldEmpty) {
+            clearBuffer()
+            lastCommitted = ""
+            lastCommittedCode = ""
+            lastCorrection = null
+            refreshCandidates()
+        }
+        fieldWasEmpty = fieldEmpty
+    }
+
+    // Selection updates additionally catch apps that remove the composing
+    // span (field rewrite) without restarting the input connection.
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int,
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        if (voiceActive) return // voice owns the composing span
+        if (mode == Mode.EN && buffer.isNotEmpty() && candidatesStart == -1) clearBuffer()
+        checkExternalClear()
     }
 
     // Inline autofill (Android 11+): the platform fills this row with opaque
@@ -839,6 +875,11 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         candidates = emptyList()
         keyboard?.setCandidates(emptyList())
         chipView?.code = ""
+    }
+
+    private fun isFieldEmpty(): Boolean {
+        val ic = currentInputConnection ?: return true
+        return ic.getTextBeforeCursor(1, 0).isNullOrEmpty() && ic.getTextAfterCursor(1, 0).isNullOrEmpty()
     }
 
     private fun consumeShift() {
