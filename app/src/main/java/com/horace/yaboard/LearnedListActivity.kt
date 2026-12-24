@@ -21,15 +21,21 @@ import com.google.android.material.snackbar.Snackbar
 
 /**
  * Review screen for the keyboard's self-learning. Tap a row to rename a
- * learned entry, swipe to forget it; deletions offer undo.
+ * learned entry, swipe to forget it; deletions offer undo. The blocked mode
+ * lists suppressed suggestions instead: tap to restore or switch between
+ * "suggest less" and "never suggest".
  */
 class LearnedListActivity : AppCompatActivity() {
 
     companion object {
-        const val EXTRA_WORDS = "words"
+        const val EXTRA_MODE = "mode"
 
-        fun intent(context: Context, words: Boolean): Intent =
-            Intent(context, LearnedListActivity::class.java).putExtra(EXTRA_WORDS, words)
+        const val MODE_WORDS = "words"
+        const val MODE_PHRASES = "phrases"
+        const val MODE_BLOCKED = "blocked"
+
+        fun intent(context: Context, mode: String): Intent =
+            Intent(context, LearnedListActivity::class.java).putExtra(EXTRA_MODE, mode)
     }
 
     private class Entry(val text: String, val count: Int)
@@ -39,14 +45,20 @@ class LearnedListActivity : AppCompatActivity() {
     private lateinit var adapter: Adapter
     private lateinit var emptyView: TextView
     private lateinit var searchInput: EditText
-    private var words = true
+    private var mode = MODE_WORDS
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_learned)
-        words = intent.getBooleanExtra(EXTRA_WORDS, true)
+        mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_WORDS
         val toolbar = findViewById<MaterialToolbar>(R.id.toolbar)
-        toolbar.setTitle(if (words) R.string.learned_title_words else R.string.learned_title_phrases)
+        toolbar.setTitle(
+            when (mode) {
+                MODE_PHRASES -> R.string.learned_title_phrases
+                MODE_BLOCKED -> R.string.learned_title_blocked
+                else -> R.string.learned_title_words
+            },
+        )
         toolbar.setNavigationOnClickListener { finish() }
         emptyView = findViewById(R.id.empty_view)
         searchInput = findViewById(R.id.search_input)
@@ -76,7 +88,11 @@ class LearnedListActivity : AppCompatActivity() {
 
     private fun reload() {
         val store = Learned.shared(this)
-        val all = if (words) store.allWords() else store.allPhrases()
+        val all = when (mode) {
+            MODE_PHRASES -> store.allPhrases()
+            MODE_BLOCKED -> store.allSuppressed()
+            else -> store.allWords()
+        }
         entries.clear()
         entries += all.map { Entry(it.first, it.second) }
         applyFilter()
@@ -90,7 +106,13 @@ class LearnedListActivity : AppCompatActivity() {
         emptyView.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
         if (entries.isNotEmpty() && shown.isNotEmpty()) return
         if (entries.isEmpty()) {
-            emptyView.setText(if (words) R.string.learned_empty_words else R.string.learned_empty_phrases)
+            emptyView.setText(
+                when (mode) {
+                    MODE_PHRASES -> R.string.learned_empty_phrases
+                    MODE_BLOCKED -> R.string.learned_empty_blocked
+                    else -> R.string.learned_empty_words
+                },
+            )
         } else {
             emptyView.text = "No matches"
         }
@@ -99,14 +121,38 @@ class LearnedListActivity : AppCompatActivity() {
     private fun forget(position: Int) {
         val entry = shown[position]
         val store = Learned.shared(this)
-        if (words) store.removeWord(entry.text) else store.removePhrase(entry.text)
+        when (mode) {
+            MODE_PHRASES -> store.removePhrase(entry.text)
+            MODE_BLOCKED -> store.removeSuppressed(entry.text)
+            else -> store.removeWord(entry.text)
+        }
         shown.removeAt(position)
         adapter.notifyItemRemoved(position)
         Snackbar.make(findViewById(R.id.list), "Removed ${entry.text}", Snackbar.LENGTH_LONG)
             .setAction("Undo") {
-                if (words) store.setWordCount(entry.text, entry.count) else store.setPhraseCount(entry.text, entry.count)
+                when (mode) {
+                    MODE_PHRASES -> store.setPhraseCount(entry.text, entry.count)
+                    MODE_BLOCKED -> store.setSuppressed(entry.text, banned = entry.count == Learned.SUPPRESS_BAN)
+                    else -> store.setWordCount(entry.text, entry.count)
+                }
                 reload()
             }
+            .show()
+    }
+
+    // Blocked rows: tap switches between "suggest less" and "never suggest".
+    private fun levelDialog(entry: Entry) {
+        val banned = entry.count == Learned.SUPPRESS_BAN
+        val options = arrayOf("Restore", if (banned) "Suggest less" else "Never suggest")
+        MaterialAlertDialogBuilder(this)
+            .setTitle(entry.text)
+            .setItems(options) { _, which ->
+                val store = Learned.shared(this)
+                if (which == 0) store.removeSuppressed(entry.text)
+                else store.setSuppressed(entry.text, banned = !banned)
+                reload()
+            }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -123,14 +169,14 @@ class LearnedListActivity : AppCompatActivity() {
         )
         MaterialAlertDialogBuilder(this)
             .setTitle("Rename")
-            .setMessage(if (words) "The use count moves to the new spelling." else null)
+            .setMessage(if (mode == MODE_WORDS) "The use count moves to the new spelling." else null)
             .setView(container)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Rename") { _, _ ->
                 val text = input.text.toString().trim()
                 if (text.isNotEmpty() && text != entry.text) {
                     val store = Learned.shared(this)
-                    if (words) store.renameWord(entry.text, text) else store.renamePhrase(entry.text, text)
+                    if (mode == MODE_WORDS) store.renameWord(entry.text, text) else store.renamePhrase(entry.text, text)
                     reload()
                 }
             }
@@ -150,7 +196,12 @@ class LearnedListActivity : AppCompatActivity() {
             return Holder(view).also { holder ->
                 view.setOnClickListener {
                     val position = holder.bindingAdapterPosition
-                    if (position != RecyclerView.NO_POSITION) renameDialog(shown[position])
+                    if (position != RecyclerView.NO_POSITION) {
+                        when (mode) {
+                            MODE_BLOCKED -> levelDialog(shown[position])
+                            else -> renameDialog(shown[position])
+                        }
+                    }
                 }
             }
         }
@@ -160,7 +211,12 @@ class LearnedListActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: Holder, position: Int) {
             val entry = shown[position]
             holder.text.text = entry.text
-            holder.count.text = if (entry.count == 1) "used once" else "used ${entry.count} times"
+            holder.count.text = when (mode) {
+                MODE_BLOCKED ->
+                    if (entry.count == Learned.SUPPRESS_BAN) "never suggested" else "suggested less"
+                else ->
+                    if (entry.count == 1) "used once" else "used ${entry.count} times"
+            }
         }
     }
 }

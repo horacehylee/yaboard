@@ -207,4 +207,70 @@ class LearnedStoreTest {
         assertTrue(prefs.map.keys.none { it.startsWith("pick:") })
         assertEquals("", File(dir, "phrases.tsv").readText())
     }
+
+    @Test
+    fun `suppressed words persist across a restart`() {
+        val dir: File = tmp.newFolder()
+        val first = Learned(dir, FakePrefs())
+        first.setSuppressed("helo", banned = true)
+        first.setSuppressed("teh", banned = false)
+        first.flush()
+
+        val second = Learned(dir, FakePrefs())
+        assertEquals(Learned.SUPPRESS_BAN, second.suppressionLevel("HELO"))
+        assertEquals(Learned.SUPPRESS_MUTE, second.suppressionLevel("teh"))
+        assertEquals(0, second.suppressionLevel("hello"))
+    }
+
+    @Test
+    fun `removing suppression restores the word`() {
+        val store = Learned(tmp.newFolder(), FakePrefs())
+        store.setSuppressed("helo", banned = true)
+
+        store.removeSuppressed("helo")
+
+        assertEquals(0, store.suppressionLevel("helo"))
+        assertEquals(emptyList<Pair<String, Int>>(), store.allSuppressed())
+    }
+
+    @Test
+    fun `clear wipes suppression`() {
+        val dir: File = tmp.newFolder()
+        val store = Learned(dir, FakePrefs())
+        store.setSuppressed("helo", banned = true)
+
+        store.clearAll()
+
+        assertEquals(emptyList<Pair<String, Int>>(), store.allSuppressed())
+        assertEquals("", File(dir, "suppressed.tsv").readText())
+    }
+
+    @Test
+    fun `removeTypedPair forgets one combo only`() {
+        val store = Learned(tmp.newFolder(), FakePrefs())
+        store.learnTyped("vkmo", "早晨")
+        store.learnTyped("vkmo", "晚上")
+
+        store.removeTypedPair("vkmo", "早晨")
+
+        assertEquals(0, store.typedCount("vkmo", "早晨"))
+        assertEquals(1, store.typedCount("vkmo", "晚上"))
+    }
+
+    @Test
+    fun `applySuppression drops bans and demotes mutes`() {
+        val store = Learned(tmp.newFolder(), FakePrefs())
+        store.setSuppressed("bad", banned = true)
+        store.setSuppressed("rare", banned = false)
+        val list = listOf(
+            Candidate("rare", 9.0),
+            Candidate("good", 5.0),
+            Candidate("bad", 8.0),
+            Candidate("bad", 1e9, literal = true),
+        )
+
+        val out = list.applySuppression(store::suppressionLevel)
+
+        assertEquals(listOf("good", "bad", "rare"), out.map { it.word })
+    }
 }

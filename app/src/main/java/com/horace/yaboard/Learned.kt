@@ -104,6 +104,9 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
         // bulk of the dictionary, a word used three times competes with it.
         const val WORD_SCORE = 20_000.0
         const val BIGRAM_SCORE = 10.0
+        // Suppression levels for user-demoted suggestions.
+        const val SUPPRESS_MUTE = 1
+        const val SUPPRESS_BAN = 2
         private const val MAX_BIGRAMS_PER_PREV = 50
         private const val MAX_PHRASES = 2000
         private const val MAX_WORDS = 5000
@@ -130,17 +133,20 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
     private val phraseFile = File(dir, "phrases.tsv")
     private val wordsFile = File(dir, "words.tsv")
     private val typedFile = File(dir, "typed.tsv")
+    private val suppressedFile = File(dir, "suppressed.tsv")
 
     private val words = HashMap<String, Int>()
     private val bigrams = HashMap<String, HashMap<String, Int>>()
     private val phrases = HashMap<String, Int>()
     private val typed = HashMap<String, HashMap<String, Int>>()
+    private val suppressed = HashMap<String, Int>()
     private val lock = Any()
     private var savePending = false
     private var wordsDirty = false
     private var bigramsDirty = false
     private var phrasesDirty = false
     private var typedDirty = false
+    private var suppressedDirty = false
     // Daemon so a pending debounced save never blocks JVM exit in tests.
     private val saver = Executors.newSingleThreadExecutor { r ->
         Thread(r, "yaboard-learned-saver").apply { isDaemon = true }
@@ -164,6 +170,10 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
             }
             for (parts in lines(phraseFile)) if (parts.size == 2) {
                 parts[1].toIntOrNull()?.let { phrases[parts[0]] = it }
+            }
+            // Suppression entries carry no counts, so decay never touches them.
+            for (parts in lines(suppressedFile)) if (parts.size == 2) {
+                parts[1].toIntOrNull()?.let { suppressed[parts[0]] = it }
             }
             // Session decay: halve counts so stale picks fade instead of
             // ruling rankings forever; recent use re-earns them. Voice
@@ -332,6 +342,50 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
         scheduleSave()
     }
 
+    /** Suppression level: 0 normal, 1 muted (ranked last), 2 banned (hidden). */
+    fun suppressionLevel(word: String): Int =
+        synchronized(lock) { suppressed[word.lowercase()] ?: 0 }
+
+    /** Demotes (banned = false) or hides (banned = true) a suggestion everywhere. */
+    fun setSuppressed(word: String, banned: Boolean) {
+        val clean = LearnedText.sanitize(word).lowercase()
+        if (clean.isEmpty()) return
+        synchronized(lock) {
+            suppressed[clean] = if (banned) SUPPRESS_BAN else SUPPRESS_MUTE
+            suppressedDirty = true
+        }
+        scheduleSave()
+    }
+
+    /** Restores a suggestion the user suppressed. */
+    fun removeSuppressed(word: String) {
+        val clean = LearnedText.sanitize(word).lowercase()
+        if (clean.isEmpty()) return
+        synchronized(lock) {
+            suppressed.remove(clean)
+            suppressedDirty = true
+        }
+        scheduleSave()
+    }
+
+    /** Every suppressed entry: banned first, then muted, alphabetical within a level. */
+    fun allSuppressed(): List<Pair<String, Int>> = synchronized(lock) {
+        suppressed.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .map { it.key to it.value }
+    }
+
+    /** Forgets one learned code-to-phrase combo without touching the phrase elsewhere. */
+    fun removeTypedPair(code: String, phrase: String) {
+        val clean = LearnedText.sanitize(code).lowercase()
+        if (clean.isEmpty()) return
+        synchronized(lock) {
+            typed[clean]?.remove(LearnedText.sanitize(phrase))
+            typedDirty = true
+        }
+        scheduleSave()
+    }
+
     /** Wipes every learned word, pair, phrase and typed combo. */
     fun clearAll() {
         val editor = prefs.edit()
@@ -344,10 +398,12 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
             bigrams.clear()
             phrases.clear()
             typed.clear()
+            suppressed.clear()
             wordsDirty = true
             bigramsDirty = true
             phrasesDirty = true
             typedDirty = true
+            suppressedDirty = true
         }
         flush()
     }
@@ -462,20 +518,23 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
     fun flush() {
         synchronized(lock) {
             savePending = false
-            if (!wordsDirty && !bigramsDirty && !phrasesDirty && !typedDirty) return
+            if (!wordsDirty && !bigramsDirty && !phrasesDirty && !typedDirty && !suppressedDirty) return
             val wordSnapshot = if (wordsDirty) serializeWords() else null
             val bigramSnapshot = if (bigramsDirty) serializeBigrams() else null
             val phraseSnapshot = if (phrasesDirty) serializePhrases() else null
             val typedSnapshot = if (typedDirty) serializeTyped() else null
+            val suppressedSnapshot = if (suppressedDirty) serializeSuppressed() else null
             wordsDirty = false
             bigramsDirty = false
             phrasesDirty = false
             typedDirty = false
+            suppressedDirty = false
             dir.mkdirs()
             wordSnapshot?.let { wordsFile.writeText(it) }
             bigramSnapshot?.let { bigramFile.writeText(it) }
             phraseSnapshot?.let { phraseFile.writeText(it) }
             typedSnapshot?.let { typedFile.writeText(it) }
+            suppressedSnapshot?.let { suppressedFile.writeText(it) }
         }
     }
 
@@ -499,6 +558,33 @@ class Learned internal constructor(private val dir: File, private val prefs: Sha
         }
     }
 
+    private fun serializeSuppressed(): String = buildString {
+        for ((word, level) in suppressed) append(word).append('\t').append(level).append('\n')
+    }
+
     private fun lines(file: File): List<List<String>> =
         if (file.exists()) file.readLines().map { it.split('\t') } else emptyList()
+}
+
+/**
+ * Applies user suppression to a ranked candidate list: banned words drop,
+ * muted words keep their order but rank behind everything else. The literal
+ * what-you-typed candidate always passes through.
+ */
+fun List<Candidate>.applySuppression(levelOf: (String) -> Int): List<Candidate> {
+    if (isEmpty()) return this
+    val keep = ArrayList<Candidate>(size)
+    val muted = ArrayList<Candidate>()
+    for (c in this) {
+        if (c.literal) {
+            keep.add(c)
+            continue
+        }
+        when (levelOf(c.word.lowercase())) {
+            Learned.SUPPRESS_BAN -> Unit
+            Learned.SUPPRESS_MUTE -> muted.add(c)
+            else -> keep.add(c)
+        }
+    }
+    return keep + muted
 }

@@ -151,6 +151,29 @@ class CangjieComposerTest {
         assertEquals(emptyList<String>(), composer.continuationChips("聖", ""))
     }
 
+    @Test
+    fun `suppression bans a phrase and demotes it to the tail`() {
+        // 早晨 is the exact ajammv phrase; 日晨 is the character chain, a
+        // distinct candidate of the same code.
+        val chars2 = engine("aj\t日\t95", "ammv\t晨\t90")
+        val phrases2 = engine("ajammv\t早晨\t347")
+        val muted = CangjieComposer(
+            chars2, listOf(phrases2), engine(),
+            picked = { 0 }, typed = { _, _ -> 0 },
+            suppression = { if (it == "早晨") 1 else 0 },
+        )
+        val out = muted.candidates("ajammv")
+        assertEquals("日晨", out.first().word)
+        assertEquals("早晨", out.last().word)
+
+        val banned = CangjieComposer(
+            chars2, listOf(phrases2), engine(),
+            picked = { 0 }, typed = { _, _ -> 0 },
+            suppression = { if (it == "早晨") 2 else 0 },
+        )
+        assertTrue(banned.candidates("ajammv").none { it.word == "早晨" })
+    }
+
     private fun engine(vararg rows: String) =
         PrefixEngine(rows.sortedBy { it.substringBefore('\t') }.joinToString("\n"))
 

@@ -73,6 +73,7 @@ class ImeService : InputMethodService(), KeyboardListener {
             bigrams = engine("cangjie3-bigrams.tsv"),
             picked = learned::countOf,
             typed = learned::typedCount,
+            suppression = learned::suppressionLevel,
         )
     }
     // Typo refinement runs off the input thread; prefix hits stay synchronous.
@@ -651,9 +652,12 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
                     learned::countOf,
                     displayWord(buffer.toString()),
                     typoScan = false,
+                    learned::suppressionLevel,
                 ).also { scheduleTypoRefinement(query) }
                 Mode.CANGJIE -> cangjieComposer.candidates(query)
-                Mode.QUICK -> engine("quick3.tsv").candidates(query, learned::countOf)
+                Mode.QUICK -> engine("quick3.tsv")
+                    .candidates(query, learned::countOf)
+                    .applySuppression(learned::suppressionLevel)
             }
             lastCommitted.isNotEmpty() -> nextChips()
             else -> emptyList()
@@ -668,7 +672,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         val seq = refinementSeq
         val typed = displayWord(buffer.toString())
         candidateExecutor.execute {
-            val refined = englishCandidates(query, learned::countOf, typed, typoScan = true)
+            val refined = englishCandidates(query, learned::countOf, typed, typoScan = true, learned::suppressionLevel)
             mainHandler.post {
                 if (seq == refinementSeq) {
                     candidates = refined
@@ -686,6 +690,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         picked: (String) -> Int,
         typed: String,
         typoScan: Boolean,
+        suppression: (String) -> Int,
     ): List<Candidate> {
         val merged = HashMap<String, Candidate>()
         for (c in engine("english.tsv", typoTolerance = true).candidates(query, picked, typoScan = typoScan)) {
@@ -695,7 +700,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
             merged.putIfAbsent(word, Candidate(word, Learned.WORD_SCORE * count))
         }
         val rest = merged.values.filter { !it.word.equals(typed, true) }.sortedByDescending { it.score }
-        return listOf(Candidate(typed, 1e9)) + rest
+        return listOf(Candidate(typed, 1e9, literal = true)) + rest.applySuppression(suppression)
     }
 
     // Space snaps a misspelled word to its best dictionary candidate; real
@@ -706,7 +711,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         if (engine("english.tsv", typoTolerance = true).hasExact(typed)) return typedRaw
         if (learned.hasWord(typed)) return typedRaw
         val max = if (typed.length >= 6) 2 else 1
-        return englishCandidates(typed, learned::countOf, typedRaw, typoScan = true)
+        return englishCandidates(typed, learned::countOf, typedRaw, typoScan = true, learned::suppressionLevel)
             .drop(1)
             .firstOrNull { c ->
                 c.word.lowercase() != typed &&
@@ -730,7 +735,23 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
                 if (chips.none { it.word == word }) chips.add(Candidate(word, 1.0))
             }
         }
-        return chips
+        return chips.applySuppression(learned::suppressionLevel)
+    }
+
+    override fun onCandidateAction(word: String, action: CandidateAction) {
+        if (emojiOverlay?.visibility == View.VISIBLE) return
+        if (clipboardPanel?.visibility == View.VISIBLE) return
+        when (action) {
+            CandidateAction.SUGGEST_LESS -> learned.setSuppressed(word, banned = false)
+            CandidateAction.NEVER -> learned.setSuppressed(word, banned = true)
+            CandidateAction.FORGET_CODE -> {
+                // Drop only this code's learned combo; the phrase keeps its
+                // dictionary weight under every other code.
+                val consumed = candidates.firstOrNull { it.word == word }?.consumed?.takeIf { it > 0 } ?: return
+                learned.removeTypedPair(buffer.take(consumed).toString().lowercase(), word)
+            }
+        }
+        refreshCandidates()
     }
 
     // Commits a Chinese composition (phrase or char chain). Learning fires

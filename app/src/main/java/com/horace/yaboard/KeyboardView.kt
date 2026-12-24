@@ -24,7 +24,15 @@ data class Candidate(
     // True when the candidate matched a dictionary key exactly; commits of
     // anything else never reach the learner.
     val fromExact: Boolean = false,
+    // True for the literal what-you-typed chip. It never arms the action
+    // menu, and suppression keeps it visible: banning a dictionary word must
+    // not hide the user's own composition.
+    val literal: Boolean = false,
 )
+
+// Actions behind the strip chip's long-press menu. SUGGEST_LESS demotes the
+// word to the end of every candidate list; NEVER hides it outright.
+enum class CandidateAction { SUGGEST_LESS, NEVER, FORGET_CODE }
 
 interface KeyboardListener {
     fun onKey(output: String)
@@ -35,6 +43,7 @@ interface KeyboardListener {
     fun onSpace()
     fun onEnter()
     fun onCandidate(word: String)
+    fun onCandidateAction(word: String, action: CandidateAction)
     fun onSymbolsToggle()
     fun onToolbar(action: ToolbarAction)
 }
@@ -91,6 +100,12 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
     private var longPressKey: KeyRect? = null
     private var longPressPointer = -1
     private var longPressAlt: String? = null
+    // Strip chip long-press: arms on touch-down, opens the action menu at
+    // 400ms; the arming finger's later release must not commit the chip.
+    private var armCand: Candidate? = null
+    private var armCandPointer = -1
+    private var actionMenu: CandidateMenu? = null
+    private var menuPressed = -1
     private val iconCache = HashMap<Int, Drawable?>()
     private val repeatHandler = Handler(Looper.getMainLooper())
     private var repeatRunnable: Runnable? = null
@@ -231,6 +246,13 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
         }
     }
 
+    private val candLongPressRunnable = Runnable {
+        val cand = armCand ?: return@Runnable
+        armCand = null
+        armCandPointer = -1
+        openActionMenu(cand)
+    }
+
     private fun clearLongPress() {
         repeatHandler.removeCallbacks(longPressRunnable)
         if (longPressAlt != null) {
@@ -246,6 +268,124 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
         longPressKey = null
         longPressPointer = -1
     }
+
+    private fun armCandLongPress(cand: Candidate, pointer: Int) {
+        if (cand.literal || actionMenu != null) return
+        armCand = cand
+        armCandPointer = pointer
+        repeatHandler.postDelayed(candLongPressRunnable, 400)
+    }
+
+    private fun clearCandArm() {
+        repeatHandler.removeCallbacks(candLongPressRunnable)
+        armCand = null
+        armCandPointer = -1
+    }
+
+    private fun CandidateAction.label(): String = when (this) {
+        CandidateAction.SUGGEST_LESS -> "Suggest less"
+        CandidateAction.NEVER -> "Never suggest"
+        CandidateAction.FORGET_CODE -> "Forget this code"
+    }
+
+    // Menu floats below the strip over the keyboard body, aligned to the
+    // chip; CJK adds the per-code forget for learned typed combos.
+    private fun openActionMenu(cand: Candidate) {
+        val items = buildList {
+            add(CandidateAction.SUGGEST_LESS)
+            add(CandidateAction.NEVER)
+            if (cjkMode) add(CandidateAction.FORGET_CODE)
+        }
+        keyPaint.textSize = stripHeight * 0.30f
+        val row = 44f * density
+        val menuWidth = minOf(
+            items.maxOf { keyPaint.measureText(it.label()) } + pad * 3,
+            width - pad * 2,
+        )
+        val chip = candRects.firstOrNull { it.first == cand }?.second
+            ?: panelRects.firstOrNull { it.first == cand }?.second
+        val left = (chip?.left ?: pad).coerceIn(pad, width - pad - menuWidth)
+        // Anchor under the pressed chip; keep the whole menu on the keyboard
+        // surface when the chip sits near the bottom of a tall panel.
+        val menuHeight = items.size * row
+        val top = ((chip?.bottom ?: contentTop() + stripHeight) + gap)
+            .coerceAtMost(height - pad - menuHeight)
+        val itemRects = items.mapIndexed { i, _ ->
+            RectF(left, top + i * row, left + menuWidth, top + (i + 1) * row)
+        }
+        actionMenu = CandidateMenu(cand, items, RectF(left, top, left + menuWidth, top + menuHeight), itemRects)
+        menuPressed = -1
+        tap()
+        invalidate()
+    }
+
+    private fun dismissActionMenu() {
+        val menu = actionMenu ?: return
+        actionMenu = null
+        menuPressed = -1
+        invalidateRect(menu.bounds)
+    }
+
+    // While the menu is open every touch routes here: an item press
+    // highlights it, its release fires the action, a press outside dismisses.
+    private fun handleMenuTouch(event: MotionEvent) {
+        val menu = actionMenu
+        val x = event.getX(event.actionIndex)
+        val y = event.getY(event.actionIndex)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val index = menu?.itemRects?.indexOfFirst { it.contains(x, y) } ?: -1
+                if (index < 0) {
+                    dismissActionMenu()
+                } else {
+                    menuPressed = index
+                    tap()
+                    menu?.let { invalidateRect(it.bounds) }
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val pressed = menuPressed
+                menuPressed = -1
+                if (menu != null && pressed >= 0 && pressed < menu.items.size &&
+                    menu.itemRects[pressed].contains(x, y)
+                ) {
+                    dismissActionMenu()
+                    listener?.onCandidateAction(menu.cand.word, menu.items[pressed])
+                } else {
+                    menu?.let { invalidateRect(it.bounds) }
+                }
+                pointerCand.clear()
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                menuPressed = -1
+                pointerCand.clear()
+                menu?.let { invalidateRect(it.bounds) }
+            }
+        }
+    }
+
+    private fun drawActionMenu(canvas: Canvas) {
+        val menu = actionMenu ?: return
+        canvas.drawRoundRect(menu.bounds, corner, corner, pillPaint)
+        keyPaint.textSize = stripHeight * 0.30f
+        // Labels sit left-aligned inside rows; keyPaint centers by default
+        // for the keyboard body, so flip and restore around the draws.
+        keyPaint.textAlign = Paint.Align.LEFT
+        val padX = pad * 1.5f
+        menu.itemRects.forEachIndexed { i, rect ->
+            if (i == menuPressed) canvas.drawRoundRect(rect, corner, corner, pressedPaint)
+            val label = menu.items[i].label()
+            canvas.drawText(label, rect.left + padX, rect.centerY() - (keyPaint.descent() + keyPaint.ascent()) / 2, keyPaint)
+        }
+        keyPaint.textAlign = Paint.Align.CENTER
+    }
+
+    private class CandidateMenu(
+        val cand: Candidate,
+        val items: List<CandidateAction>,
+        val bounds: RectF,
+        val itemRects: List<RectF>,
+    )
 
     private fun drawLongPressPopup(canvas: Canvas) {
         val kr = longPressKey ?: return
@@ -293,6 +433,8 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
     }
 
     fun setCandidates(list: List<Candidate>) {
+        dismissActionMenu()
+        clearCandArm()
         toolbarMode = false
         allCandidates = list
         candidates = list.take(5)
@@ -442,6 +584,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
         drawStrip(canvas)
         drawKeys(canvas)
         drawLongPressPopup(canvas)
+        drawActionMenu(canvas)
     }
 
     private fun drawStrip(canvas: Canvas) {
@@ -723,6 +866,10 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (actionMenu != null) {
+            handleMenuTouch(event)
+            return true
+        }
         if (voiceActive && event.actionMasked == MotionEvent.ACTION_DOWN && pressVoice(event)) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> press(event)
@@ -754,7 +901,10 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
             return
         }
         if (suggestionsExpanded) {
-            hitCandidate(x, y)?.let { pointerCand[id] = it }
+            hitCandidate(x, y)?.let {
+                pointerCand[id] = it
+                armCandLongPress(it, id)
+            }
             return
         }
         hitKey(x, y)?.let { kr ->
@@ -796,6 +946,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
         }
         hitCandidate(x, y)?.let {
             pointerCand[id] = it
+            armCandLongPress(it, id)
             return
         }
         hitToolbar(x, y)?.let {
@@ -854,6 +1005,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
             val kr = if (suggestionsExpanded) null else hitKey(x, y)
             val cand = hitCandidate(x, y)
             if (id == longPressPointer && kr !== longPressKey) clearLongPress()
+            if (id == armCandPointer && cand !== armCand) clearCandArm()
             if (committedKeys.containsKey(id) && kr !== committedKeys[id]) committedKeys.remove(id)
             val tracked = pointerKey[id]
             if (kr !== tracked) {
@@ -891,6 +1043,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
         val altKey = longPressKey
         if (event.actionMasked == MotionEvent.ACTION_UP) clearPointers()
         if (cand != null) {
+            clearCandArm()
             tap()
             listener?.onCandidate(cand.word)
         } else if (kr != null && kr.key.kind == KeyKind.CHAR) {
@@ -917,6 +1070,7 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
     private fun clearPointers() {
         stopRepeat()
         clearLongPress()
+        clearCandArm()
         if (suggestionsExpanded && pointerCand.isNotEmpty()) {
             invalidateRect(RectF(0f, contentTop(), width.toFloat(), contentTop() + panelBlock()))
         }

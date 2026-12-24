@@ -12,7 +12,7 @@ The keyboard that ships with your phone learns by sending your typing to a serve
 
 YaBoard takes the middle path. Everything runs on the phone:
 
-- **It learns your words, locally.** Words and phrases you type or dictate get boosted in the suggestion bar. The Learned words screen shows the full list, and you can delete anything you don't like.
+- **It learns your words, locally.** Words and phrases you type or dictate get boosted in the suggestion bar. Long-press any suggestion to suggest it less, ban it outright, or forget its learned code combo; the Hidden suggestions screen lists everything you suppressed so you can restore or adjust it.
 - **Voice dictation works offline.** Recognition streams through sherpa-onnx on the device. Five seconds of silence stops dictation automatically, so there is no stop button to hunt for.
 - **English and Traditional Chinese in one keyboard.** Keys show Cangjie radicals, Quick mode is one setting away, and output passes through a compact OpenCC dictionary to stay Traditional. Cangjie 3 keeps composing across characters, so 日十日一一女 offers 早晨, and the phrases you commit most get learned and top their codes next time. The globe key at the bottom left toggles between English and Chinese; the pill on the space bar shows the active mode.
 - **A clipboard with a memory.** Copying while the keyboard is up lands in a Gboard-style history page. Pin what matters, tap to paste, and unpinned items roll off after 1, 5 (default), or 30 days.
@@ -44,6 +44,8 @@ Voice models download on first use into app-private storage. YaBoard settings ca
 ### Dictionary
 
 `scripts/gen-cjk-en.ps1` rebuilds the dictionaries: Cangjie 3 from the ibus table, Quick derived as first and last code letters with common characters hand-weighted, English from google-10000, Cangjie 3 phrases from the rime-essay word frequencies, and a separate Cantonese phrase file from the rime-cantonese word frequencies, both keyed by concatenated per-character codes. The composer segments a code buffer into per-character codes, scores char chains against phrase keys, tolerates one wrong radical per segment, and the commits you repeat boost their own code-to-phrase pairs. The engine memory-maps each file as raw bytes with an offset index, so RAM stays at roughly the file sizes.
+
+Suppressed suggestions live in a small overlay list next to the learned files. "Suggest less" demotes a word to the tail of every candidate list; "Never suggest" hides it from suggestions and autocorrect. The bundle dictionaries stay untouched, so restoring an entry is one tap.
 
 ### Credits
 

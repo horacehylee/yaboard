@@ -3,8 +3,10 @@
     <string name="subtype_label">EN / 粵拼</string>
     <string name="learned_title_words">Learned words</string>
     <string name="learned_title_phrases">Learned phrases</string>
+    <string name="learned_title_blocked">Hidden suggestions</string>
     <string name="learned_empty_words">Words you type or dictate show up here.</string>
     <string name="learned_empty_phrases">Phrases you dictate show up here.</string>
+    <string name="learned_empty_blocked">Long-press a suggestion on the keyboard to hide or ban it.</string>
     <string name="replacements_title">Voice replacements</string>
     <string name="replacements_add">Add</string>
     <string name="replacements_arrow">→ %1$s</string>

@@ -78,6 +78,10 @@
             app:title="Learned phrases"
             app:summary="0 phrases learned" />
         <Preference
+            app:key="hidden_suggestions"
+            app:title="Hidden suggestions"
+            app:summary="0 hidden" />
+        <Preference
             app:key="clear_learned"
             app:title="Clear learned data"
             app:summary="Forget every word, phrase and pair" />

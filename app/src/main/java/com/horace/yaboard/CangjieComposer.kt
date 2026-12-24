@@ -22,6 +22,8 @@ class CangjieComposer(
     private val bigrams: PrefixEngine,
     private val picked: (String) -> Int,
     private val typed: (code: String, phrase: String) -> Int,
+    // Learned.SUPPRESS_MUTE demotes to the list tail, SUPPRESS_BAN drops.
+    private val suppression: (String) -> Int = { 0 },
 ) {
 
     fun candidates(code: String, limit: Int = 12): List<Candidate> {
@@ -41,6 +43,7 @@ class CangjieComposer(
         }
         return merged.values
             .sortedWith(compareByDescending<Candidate> { it.score }.thenBy { it.word.length })
+            .applySuppression(suppression)
             .take(limit)
     }
 
