@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.view.Gravity
 import android.view.View
+import android.util.TypedValue
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -36,6 +37,18 @@ class EmojiOverlay(
     private val chipsRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
     private var category: String? = null
     private var cellSize = 0
+    // The content wrapper owns the sheet's side padding; the cell width
+    // must subtract it or the 8th column overflows past the edge.
+    private val contentPad = dp(context, 10)
+    // The grid's vertical scrollbar overlays this much of the right edge,
+    // so the cells inset by it: full rows end before the scrollbar zone and
+    // partial rows left-pack from the same left edge, keeping the block
+    // aligned and the scrollbar never covering a glyph.
+    private val scrollbarWidth = run {
+        val value = TypedValue()
+        context.theme.resolveAttribute(android.R.attr.scrollbarSize, value, true)
+        TypedValue.complexToDimensionPixelSize(value.data, context.resources.displayMetrics)
+    }
 
     init {
         orientation = LinearLayout.VERTICAL
@@ -50,13 +63,13 @@ class EmojiOverlay(
         // The content keeps the sheet padding the toolbar band no longer has.
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(context, 10), dp(context, 8), dp(context, 10), 0)
+            setPadding(contentPad, dp(context, 8), contentPad, 0)
         }
         recentStrip.addView(label("Recent"))
         recentStrip.addView(HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             addView(recentRow)
-        }, LayoutParams(LayoutParams.MATCH_PARENT, dp(context, 40)))
+        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         content.addView(recentStrip)
         content.addView(HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
@@ -77,7 +90,7 @@ class EmojiOverlay(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        val measured = (w - paddingLeft - paddingRight) / 8
+        val measured = (w - paddingLeft - paddingRight - 2 * contentPad - scrollbarWidth) / 8
         if (measured > 0 && measured != cellSize) {
             cellSize = measured
             refresh()
@@ -123,18 +136,21 @@ class EmojiOverlay(
         val recents = recents()
         recentStrip.visibility = View.VISIBLE
         recentRow.removeAllViews()
+        // Same cell metrics as the grid: matching padding, tap target and
+        // glyph size, so recents read as one more grid row.
+        val cell = if (cellSize > 0) cellSize else dp(context, 44)
         for (emoji in recents) {
             recentRow.addView(
                 TextView(context).apply {
                     text = emoji
-                    textSize = 24f
+                    textSize = 26f
                     gravity = Gravity.CENTER
                     setOnClickListener {
                         recordRecent(emoji)
                         onEmoji(emoji)
                     }
                 },
-                LayoutParams(dp(context, 40), dp(context, 40)),
+                LayoutParams(cell, cell),
             )
         }
     }
