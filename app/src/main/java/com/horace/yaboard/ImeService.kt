@@ -157,21 +157,36 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ),
         )
+        // Panels replace the keyboard in its slot, so the keyboard exists
+        // first: each sheet is sized to the keyboard surface height, keeping
+        // the window height identical whether a panel is open or not.
+        val keyboardView = KeyboardView(this, theme).also { it.listener = this }
+        keyboard = keyboardView
+        // The chip band stays the first row so the reserved space above the
+        // visible content is the same in every state; the chip hangs in it
+        // above the toolbar, Gboard style.
+        chipView = ComposeChipView(this, theme)
+        root.addView(
+            chipView,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                chipBandHeight(),
+            ),
+        )
         emojiOverlay = EmojiOverlay(
             this,
             theme,
             prefs,
             onEmoji = { emoji -> currentInputConnection?.commitText(emoji, 1) },
+            onToolbar = { action -> onToolbar(action) },
         ).apply { visibility = View.GONE }
         root.addView(
             emojiOverlay,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                sheetBudgetHeight(),
+                keyboardView.surfaceHeight(),
             ),
         )
-        // The band sits between the panels and the keyboard; the chip hangs
-        // in it above the toolbar, Gboard style.
         clipboardPanel = ClipboardPanel(
             this,
             theme,
@@ -181,37 +196,25 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
                 currentInputConnection?.commitText(text, 1)
                 closePanels()
             },
+            onToolbar = { action -> onToolbar(action) },
         ).apply { visibility = View.GONE }
         root.addView(
             clipboardPanel,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                sheetBudgetHeight(),
-            ),
-        )
-        chipView = ComposeChipView(this, theme)
-        root.addView(
-            chipView,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                chipBandHeight(),
+                keyboardView.surfaceHeight(),
             ),
         )
         val frame = FrameLayout(this)
-        keyboard = KeyboardView(this, theme).also {
-            it.listener = this
-            frame.addView(
-                it,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-        }
+        frame.addView(
+            keyboardView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
         root.addView(frame)
         keyboard?.setMode(mode.label, mode.cjk)
-        // Clipboard history is a floating sheet too: the keyboard and its
-        // toolbar stay visible below with the clipboard button activated.
         window?.window?.decorView?.setBackgroundColor(0)
         // The nav bar strip under the keyboard (collapse/switch affordances)
         // belongs to the IME window; tint it to the theme and flip its icons
@@ -229,18 +232,10 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
 
     private fun chipBandHeight(): Int = dp(32)
 
-    // Sheets float above the visible keyboard, so the window grows by their
-    // height. A third of the screen keeps the field the app is typing into
-    // visible above the sheet while leaving the grid a few usable rows;
-    // a full-height sheet would squeeze the app under the status bar.
-    private fun sheetBudgetHeight(): Int = resources.displayMetrics.heightPixels / 3
-
-    // Offset from the window top to the first opaque row. The window is
-    // bottom-anchored: when a sheet opens it grows upward over the app, and
-    // reporting the sheet's own top lets the system push apps (and their
-    // fields) above it while keeping the whole window touchable. Summing
-    // heights here instead double-counts the growth: the inset cancels out,
-    // the app never scrolls, and the sheet ends up untouchable.
+    // Offset from the window top to the first opaque row. Panels live in
+    // the keyboard's slot behind the same 32dp band, so a panel's top equals
+    // the keyboard's top: the inset is identical in every state and the app
+    // viewport never moves.
     override fun onComputeInsets(outInsets: Insets) {
         super.onComputeInsets(outInsets)
         val contentTop = when {
@@ -253,12 +248,12 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         outInsets.visibleTopInsets = contentTop
     }
 
-    // The chip band collapses while a panel is open so the sheet sits flush
-    // with the keyboard; the band only exists for the raw typing surface.
+    // The composing chip hides while a panel is open; the band keeps its
+    // 32dp so the window never resizes between keyboard and panel states.
     private fun updateChipVisibility() {
         val panelOpen = emojiOverlay?.visibility == View.VISIBLE ||
             clipboardPanel?.visibility == View.VISIBLE
-        chipView?.visibility = if (panelOpen) View.GONE else View.VISIBLE
+        chipView?.visibility = if (panelOpen) View.INVISIBLE else View.VISIBLE
     }
     override fun onWindowShown() {
         super.onWindowShown()
@@ -383,14 +378,6 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
     }
 
     override fun onKey(output: String) {
-        if (emojiOverlay?.visibility == View.VISIBLE) {
-            emojiOverlay?.typeChar(output.lowercase())
-            return
-        }
-        if (clipboardPanel?.visibility == View.VISIBLE) {
-            clipboardPanel?.typeChar(output.lowercase())
-            return
-        }
         if (symbolsOn) {
             currentInputConnection?.commitText(output, 1)
             symbolsTyped = true
@@ -450,22 +437,10 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
     // Long-press alternates commit straight into the field: the digit on EN
     // keys, the latin letter on CJK keys (bypassing the composing buffer).
     override fun onAlt(text: String) {
-        when {
-            emojiOverlay?.visibility == View.VISIBLE -> emojiOverlay?.typeChar(text)
-            clipboardPanel?.visibility == View.VISIBLE -> clipboardPanel?.typeChar(text)
-            else -> currentInputConnection?.commitText(text, 1)
-        }
+        currentInputConnection?.commitText(text, 1)
     }
 
     override fun onBackspace() {
-        if (emojiOverlay?.visibility == View.VISIBLE) {
-            emojiOverlay?.backspace()
-            return
-        }
-        if (clipboardPanel?.visibility == View.VISIBLE) {
-            clipboardPanel?.backspace()
-            return
-        }
         if (buffer.isNotEmpty()) {
             lastCorrection = null
             buffer.deleteCharAt(buffer.length - 1)
@@ -532,14 +507,6 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         } ?: Mode.EN
 
     override fun onSpace() {
-        if (emojiOverlay?.visibility == View.VISIBLE) {
-            emojiOverlay?.typeChar(" ")
-            return
-        }
-        if (clipboardPanel?.visibility == View.VISIBLE) {
-            clipboardPanel?.typeChar(" ")
-            return
-        }
         // Space closes a number/symbol run: commit the space and return to the
         // language keyboard (opt-out setting), so typing flows back to letters.
         if (symbolsOn) {
@@ -645,6 +612,10 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
 
     override fun onToolbar(action: ToolbarAction) {
         Log.d("YaBoardDbg", "onToolbar $action")
+        // Mic and settings drive the keyboard strip and voice bar, which
+        // hide with the keyboard while a sheet is open; return to the
+        // keyboard first.
+        if (action == ToolbarAction.MIC || action == ToolbarAction.SETTINGS) closePanels()
         when (action) {
             ToolbarAction.MIC -> if (voiceActive) stopVoice() else startVoice()
             ToolbarAction.BACK -> stopVoice()
@@ -658,8 +629,9 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         }
     }
 
-    // The emoji and clipboard sheets float above the keyboard, Gboard-style:
-    // the keyboard and its toolbar stay visible with the page button active.
+    // The emoji sheet takes the keyboard's slot: the keyboard hides while
+    // the sheet fills the keyboard surface, so nothing above or below moves.
+    // Re-tapping EMOJI closes; CLIPBOARD swaps sheets in place.
     private fun toggleEmojiOverlay() {
         val showing = emojiOverlay?.visibility == View.VISIBLE
         closePanels()
@@ -668,6 +640,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         clearBuffer()
         emojiOverlay?.reset()
         emojiOverlay?.visibility = View.VISIBLE
+        keyboard?.visibility = View.GONE
         keyboard?.setActiveToolbar(ToolbarAction.EMOJI)
         updateChipVisibility()
         // Rebuild after the first layout pass: children added before the view
@@ -677,7 +650,6 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
 
     private fun closePanels() {
         clipboardPanel?.visibility = View.GONE
-        clipboardPanel?.reset()
         emojiOverlay?.visibility = View.GONE
         emojiOverlay?.reset()
         keyboard?.setActiveToolbar(null)
@@ -694,6 +666,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         captureClip()
         clipboardPanel?.refresh()
         clipboardPanel?.visibility = View.VISIBLE
+        keyboard?.visibility = View.GONE
         keyboard?.setActiveToolbar(ToolbarAction.CLIPBOARD)
         updateChipVisibility()
     }

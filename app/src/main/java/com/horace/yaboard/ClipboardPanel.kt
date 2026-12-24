@@ -9,62 +9,48 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-// Gboard-style clipboard sheet: header with on/off toggle, Pinned and Recent
-// sections, and a search pill pinned to the bottom. The keyboard below types
-// into the pill; tap a row to paste, pin or delete with the row buttons.
+// Clipboard sheet that takes the language keyboard's slot: the toolbar bar
+// on top keeps the keyboard strip's geometry, then an on/off toggle and
+// Pinned and Recent rows. Tap a row to paste; pin or delete from the row
+// buttons. No search: history is capped at 50 items and pinned items are
+// the fast path.
 class ClipboardPanel(
     context: Context,
     private val theme: KeyboardTheme,
     private val store: ClipboardStore,
     private val prefs: SharedPreferences,
     private val onPaste: (String) -> Unit,
+    private val onToolbar: (ToolbarAction) -> Unit,
 ) : LinearLayout(context) {
 
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val contentScroll = ScrollView(context)
-    private val searchPill = TextView(context).apply {
-        textSize = 15f
-        setTextColor(theme.hint)
-        gravity = Gravity.CENTER_VERTICAL
-        background = PanelUi.pill(context, theme.pill)
-        setPadding(PanelUi.dp(context, 12), PanelUi.dp(context, 6), PanelUi.dp(context, 12), PanelUi.dp(context, 6))
-    }
-    private var query = ""
-    // One store read per sheet open; keystrokes filter the cached list.
+    // One store read per sheet open.
     private var cachedItems: List<ClipItem>? = null
 
     init {
         orientation = LinearLayout.VERTICAL
-        // Rounded-top sheet in the toolbar color, flush above the keyboard.
-        background = android.graphics.drawable.GradientDrawable().apply {
-            setColor(theme.toolbarBg)
-            cornerRadii = floatArrayOf(
-                PanelUi.dp(context, 16).toFloat(), PanelUi.dp(context, 16).toFloat(),
-                PanelUi.dp(context, 16).toFloat(), PanelUi.dp(context, 16).toFloat(),
-                0f, 0f, 0f, 0f,
-            )
+        // Keyboard-body color: the toolbar band on top reads identical to
+        // the keyboard strip, and the system rounds the IME window corners
+        // for both.
+        setBackgroundColor(theme.bg)
+        addView(
+            PanelUi.sheetToolbar(context, theme, ToolbarAction.CLIPBOARD, onToolbar),
+            LayoutParams(LayoutParams.MATCH_PARENT, PanelUi.dp(context, 48)),
+        )
+        // The content keeps the sheet padding the toolbar band no longer has.
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(PanelUi.dp(context, 10), PanelUi.dp(context, 8), PanelUi.dp(context, 10), 0)
         }
-        val pad = PanelUi.dp(context, 10)
-        setPadding(pad, pad, pad, PanelUi.dp(context, 6))
-        searchPill.setCompoundDrawablesRelativeWithIntrinsicBounds(PanelUi.drawable(context, R.drawable.ic_search, theme.hint, 18), null, null, null)
-        searchPill.compoundDrawablePadding = PanelUi.dp(context, 8)
         contentScroll.addView(column)
-        // Dead zone above the search pill: a half-scrolled row never touches it.
+        // Dead zone above the sheet's bottom edge: a half-scrolled row never
+        // touches the bar above it.
         contentScroll.clipToPadding = true
         contentScroll.setPadding(0, 0, 0, PanelUi.dp(context, 6))
         column.setPadding(0, 0, 0, PanelUi.dp(context, 6))
-        addView(contentScroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        addView(searchRow())
-        refresh()
-    }
-
-    fun typeChar(c: String) {
-        query += c
-        refresh()
-    }
-
-    fun backspace() {
-        if (query.isNotEmpty()) query = query.dropLast(1)
+        content.addView(contentScroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(content, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         refresh()
     }
 
@@ -74,14 +60,7 @@ class ClipboardPanel(
         refresh()
     }
 
-    fun reset() {
-        query = ""
-        cachedItems = null
-        refresh()
-    }
-
     fun refresh() {
-        searchPill.text = if (query.isEmpty()) "Search clipboard" else query
         column.removeAllViews()
 
         if (!prefs.getBoolean("clip_on", true)) {
@@ -89,13 +68,7 @@ class ClipboardPanel(
             return
         }
 
-        val base = cachedItems ?: store.load().also { cachedItems = it }
-        val items = base.filter { it.text.lowercase().contains(query.lowercase()) }
-        if (query.isNotEmpty() && items.isEmpty()) {
-            column.addView(label("No matches"))
-            return
-        }
-
+        val items = cachedItems ?: store.load().also { cachedItems = it }
         val pinned = items.filter { it.pinned }
         val recent = items.filter { !it.pinned }
         if (pinned.isNotEmpty()) {
@@ -119,7 +92,7 @@ class ClipboardPanel(
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-        background = PanelUi.pill(context, theme.pill)
+            background = PanelUi.pill(context, theme.pill)
             setPadding(PanelUi.dp(context, 12), PanelUi.dp(context, 6), PanelUi.dp(context, 4), PanelUi.dp(context, 6))
         }
         row.addView(text(item.text, theme.text, 16f).apply {
@@ -143,17 +116,6 @@ class ClipboardPanel(
                 .apply { topMargin = PanelUi.dp(context, 4) },
         )
         return wrap
-    }
-
-    private fun searchRow(): View {
-        val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        searchPill.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        row.addView(searchPill)
-        row.addView(PanelUi.icon(context, R.drawable.ic_close, theme.hint).apply {
-            setPadding(PanelUi.dp(context, 12), PanelUi.dp(context, 6), PanelUi.dp(context, 4), PanelUi.dp(context, 6))
-            setOnClickListener { reset() }
-        })
-        return row
     }
 
     private fun text(value: String, color: Int, size: Float): TextView =

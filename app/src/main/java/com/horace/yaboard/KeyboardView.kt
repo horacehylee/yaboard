@@ -158,6 +158,10 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
     private fun calcHeight(): Int =
         (pad + panelBlock() + stripHeight + 4 * keyHeight + 3 * gap).toInt()
 
+    // Stable keyboard surface height, without the expanded-suggestion block.
+    // Panels size themselves to this so the IME window height never changes.
+    fun surfaceHeight(): Int = (pad + stripHeight + 4 * keyHeight + 3 * gap).toInt()
+
     // Expanded suggestions add two key-sized rows above the toolbar strip, so
     // the keyboard below never moves or resizes when the panel opens.
     private fun panelBlock(): Float = if (suggestionsExpanded) 2 * (keyHeight + gap) else 0f

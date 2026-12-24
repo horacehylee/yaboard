@@ -10,15 +10,20 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.horace.yaboard.PanelUi.dp
 import org.json.JSONArray
+import org.json.JSONObject
 
-// Gboard-style emoji sheet: floats above the keyboard with recents on top,
-// category quick-jump chips, a scrollable grid, and search pinned to the
-// bottom. The keyboard below types into the search pill.
+// Emoji sheet that takes the language keyboard's slot: the toolbar bar on
+// top keeps the keyboard strip's exact geometry, then recents, category
+// chips and a scrollable grid. No search: the sheet has no keyboard under
+// it, and recents plus categories cover lookup. Recents rank by use count
+// and re-sort only when the sheet opens, so the strip never reflows while
+// you are tapping.
 class EmojiOverlay(
     context: Context,
     private val theme: KeyboardTheme,
     private val prefs: SharedPreferences,
     private val onEmoji: (String) -> Unit,
+    private val onToolbar: (ToolbarAction) -> Unit,
 ) : LinearLayout(context) {
 
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -29,45 +34,44 @@ class EmojiOverlay(
         visibility = View.GONE
     }
     private val chipsRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-    private val searchPill = TextView(context).apply {
-        textSize = 15f
-        setTextColor(theme.hint)
-        gravity = Gravity.CENTER_VERTICAL
-        background = PanelUi.pill(context, theme.pill)
-        setPadding(dp(context, 12), dp(context, 6), dp(context, 12), dp(context, 6))
-    }
-    private var query = ""
     private var category: String? = null
     private var cellSize = 0
-    // Chips only rebuild when their active-state inputs change, not per keystroke.
-    private var chipsKey: Pair<String?, Boolean>? = null
 
     init {
         orientation = LinearLayout.VERTICAL
-        background = sheet(context)
-        val pad = dp(context, 10)
-        setPadding(pad, dp(context, 8), pad, dp(context, 6))
-        searchPill.setCompoundDrawablesRelativeWithIntrinsicBounds(PanelUi.drawable(context, R.drawable.ic_search, theme.hint, 18), null, null, null)
-        searchPill.compoundDrawablePadding = dp(context, 8)
+        // Keyboard-body color like KeyboardView's surface: the toolbar band
+        // on top reads identical to the keyboard strip, and the system
+        // rounds the IME window corners for both.
+        setBackgroundColor(theme.bg)
+        addView(
+            PanelUi.sheetToolbar(context, theme, ToolbarAction.EMOJI, onToolbar),
+            LayoutParams(LayoutParams.MATCH_PARENT, dp(context, 48)),
+        )
+        // The content keeps the sheet padding the toolbar band no longer has.
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 10), dp(context, 8), dp(context, 10), 0)
+        }
         recentStrip.addView(label("Recent"))
         recentStrip.addView(HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             addView(recentRow)
         }, LayoutParams(LayoutParams.MATCH_PARENT, dp(context, 40)))
-        addView(recentStrip)
-        addView(HorizontalScrollView(context).apply {
+        content.addView(recentStrip)
+        content.addView(HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             addView(chipsRow)
         })
         scroll.addView(column)
-        // Dead zone above the search pill: a half-scrolled row never touches it.
+        // Dead zone above the sheet's bottom edge: a half-scrolled row never
+        // touches the bar above it.
         scroll.clipToPadding = true
         scroll.setPadding(0, 0, 0, dp(context, 6))
         column.setPadding(0, 0, 0, dp(context, 6))
-        // Grid area absorbs the sheet height: ImeService gives the sheet a
-        // fixed budget, so the search row always sits flush at the bottom.
-        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        addView(searchRow())
+        // Grid area absorbs the sheet height so the bar always sits flush
+        // at the top of the keyboard slot.
+        content.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(content, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         refresh()
     }
 
@@ -80,83 +84,42 @@ class EmojiOverlay(
         }
     }
 
-    fun typeChar(c: String) {
-        query += c
-        refreshResults()
-    }
-
-    fun backspace() {
-        if (query.isNotEmpty()) query = query.dropLast(1)
-        refreshResults()
-    }
-
+    /** Reopening clears the category so the sheet starts at All. */
     fun reset() {
-        query = ""
         category = null
         refresh()
     }
 
     /** Full rebuild: open, category change or emoji tap. */
     fun refresh() {
-        searchPill.text = if (query.isEmpty()) "Search emoji" else query
         buildChips()
         buildRecent()
         rebuildResults()
     }
 
-    // Keystroke path: only the match grid changes; chips and recents keep
-    // their built state so typing into the sheet stays cheap.
-    private fun refreshResults() {
-        searchPill.text = if (query.isEmpty()) "Search emoji" else query
-        buildChips()
-        rebuildResults()
-    }
-
     private fun rebuildResults() {
         column.removeAllViews()
-        val tokens = query.lowercase().split(" ").filter { it.isNotBlank() }
-        when {
-            tokens.isNotEmpty() -> {
-                val matches = Emoji.categories.flatMap { (name, entries) ->
-                    entries.filter { e -> tokens.all { t -> e.keywords.contains(t) || name.lowercase().contains(t) } }
-                }.map { it.emoji }
-                if (matches.isEmpty()) column.addView(label("No matches")) else grid(matches).forEach { column.addView(it) }
-            }
-            category != null -> {
-                val name = category!!
-                column.addView(label(name))
-                grid(Emoji.categories.firstOrNull { it.first == name }?.second?.map { it.emoji }.orEmpty())
-                    .forEach { column.addView(it) }
-            }
-            else -> Emoji.categories.forEach { (name, entries) ->
-                column.addView(label(name))
-                grid(entries.map { it.emoji }).forEach { column.addView(it) }
-            }
+        val emojis = when (val name = category) {
+            null -> Emoji.categories.flatMap { (_, entries) -> entries.map { it.emoji } }
+            else -> Emoji.categories.firstOrNull { it.first == name }?.second?.map { it.emoji } ?: emptyList()
         }
+        if (emojis.isEmpty()) column.addView(label("No matches")) else grid(emojis).forEach { column.addView(it) }
     }
 
     private fun buildChips() {
-        val key = category to query.isEmpty()
-        if (key == chipsKey) return
-        chipsKey = key
         chipsRow.removeAllViews()
-        chip("All", category == null && query.isEmpty()) {
-            category = null
-            query = ""
-            refresh()
-        }
+        chip("All", category == null) { toggleCategory(null) }
         for ((name, _) in Emoji.categories) {
-            chip(name, category == name && query.isEmpty()) {
-                category = if (category == name) null else name
-                query = ""
-                refresh()
-            }
+            chip(name, category == name) { toggleCategory(name) }
         }
     }
 
+    private fun toggleCategory(name: String?) {
+        category = if (category == name) null else name
+        refresh()
+    }
+
     private fun buildRecent() {
-        // Recents never change mid-search; the strip keeps its built state.
-        if (query.isNotEmpty()) return
         val recents = recents()
         recentStrip.visibility = View.VISIBLE
         recentRow.removeAllViews()
@@ -169,7 +132,6 @@ class EmojiOverlay(
                     setOnClickListener {
                         recordRecent(emoji)
                         onEmoji(emoji)
-                        refresh()
                     }
                 },
                 LayoutParams(dp(context, 40), dp(context, 40)),
@@ -189,17 +151,6 @@ class EmojiOverlay(
             },
         )
         chipsRow.addView(View(context), LayoutParams(dp(context, 6), 1))
-    }
-
-    private fun searchRow(): View {
-        val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        searchPill.layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
-        row.addView(searchPill)
-        row.addView(PanelUi.icon(context, R.drawable.ic_close, theme.hint).apply {
-            setPadding(dp(context, 12), dp(context, 6), dp(context, 4), dp(context, 6))
-            setOnClickListener { reset() }
-        })
-        return row
     }
 
     private fun label(value: String): TextView = TextView(context).apply {
@@ -225,7 +176,6 @@ class EmojiOverlay(
                             setOnClickListener {
                                 recordRecent(emoji)
                                 onEmoji(emoji)
-                                refresh()
                             }
                         },
                         LayoutParams(cellSize, cellSize),
@@ -234,32 +184,35 @@ class EmojiOverlay(
             }
         }
 
-    private fun recents(): List<String> {
-        val out = mutableListOf<String>()
+    // Counts live under "emoji_freq" as [{"e":emoji,"c":count},...]; the old
+    // move-to-front MRU array seeds the counts once at 1, in its own order.
+    private fun loadUses(): List<EmojiUse> {
+        prefs.getString("emoji_freq", null)?.let { json ->
+            val out = mutableListOf<EmojiUse>()
+            runCatching {
+                val array = JSONArray(json)
+                for (i in 0 until array.length()) {
+                    val o = array.getJSONObject(i)
+                    out += EmojiUse(o.getString("e"), o.getInt("c"))
+                }
+            }
+            return out
+        }
+        val legacy = mutableListOf<String>()
         runCatching {
             val array = JSONArray(prefs.getString("emoji_recent", null) ?: "[]")
-            for (i in 0 until array.length()) out += array.getString(i)
+            for (i in 0 until array.length()) legacy += array.getString(i)
         }
-        return out
+        return legacy.map { EmojiUse(it, 1) }
     }
+
+    private fun recents(): List<String> = loadUses().map { it.emoji }
 
     private fun recordRecent(emoji: String) {
-        val updated = listOf(emoji) + recents().filter { it != emoji }
+        val updated = recordEmojiUse(loadUses(), emoji)
         val array = JSONArray()
-        updated.take(16).forEach { array.put(it) }
-        prefs.edit().putString("emoji_recent", array.toString()).apply()
+        updated.forEach { array.put(JSONObject().put("e", it.emoji).put("c", it.count)) }
+        prefs.edit().putString("emoji_freq", array.toString()).apply()
     }
-
-    private fun sheet(context: Context): android.graphics.drawable.GradientDrawable =
-        android.graphics.drawable.GradientDrawable().apply {
-            // Toolbar-colored sheet: rounded top, square bottom so it reads
-            // as a continuous extension of the keyboard below.
-            setColor(theme.toolbarBg)
-            cornerRadii = floatArrayOf(
-                dp(context, 16).toFloat(), dp(context, 16).toFloat(),
-                dp(context, 16).toFloat(), dp(context, 16).toFloat(),
-                0f, 0f, 0f, 0f,
-            )
-        }
 
 }
