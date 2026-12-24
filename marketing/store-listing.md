@@ -40,6 +40,6 @@ Getting started takes one minute: install, tap Enable keyboard, grant microphone
 
 ## Launch blurbs
 
-**X/Mastodon:** YaBoard: an Android keyboard that learns your words on the phone and dictates offline. Cantonese Cangjie/Quick included. No cloud, no analytics. github.com/horace/yaboard
+**X/Mastodon:** YaBoard: an Android keyboard that learns your words on the phone and dictates offline. Cantonese Cangjie/Quick included. No cloud, no analytics. github.com/horacehylee/yaboard
 
 **Reddit (r/androidapps, r/Cantonese):** I built a keyboard that learns locally and does voice typing with no internet. English autocomplete that boosts the words you actually use, plus Cangjie 3 and Quick for Traditional Chinese, streaming on-device dictation, clipboard history with retention limits, and autofill chips that never expose your passwords. It's free, no ads, no analytics. APK in the repo.

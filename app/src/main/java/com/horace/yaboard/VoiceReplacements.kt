@@ -5,7 +5,7 @@ import java.io.File
 
 /**
  * User-editable word swaps for finalized dictation text, stored as
- * `from\tto` lines. Ships with Horace's Cantonese spellings (喺→係,
+ * `from\tto` lines. Ships with common Cantonese spellings (喺→係,
  * 啲→d). One left-to-right scan with longest-match-first, so rules
  * never chain and the output is what gets committed and learned.
  */
