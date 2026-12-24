@@ -370,9 +370,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun updateEnterIcon() {
-        val action = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
-            ?: EditorInfo.IME_ACTION_UNSPECIFIED
-        val icon = when (action) {
+        val icon = when (enterActionId(currentInputEditorInfo)) {
             EditorInfo.IME_ACTION_SEARCH -> EnterIcon.SEARCH
             EditorInfo.IME_ACTION_SEND -> EnterIcon.SEND
             EditorInfo.IME_ACTION_GO -> EnterIcon.GO
@@ -576,17 +574,14 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
             clearBuffer()
         }
         refreshCandidates()
-        val action = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
-            ?: EditorInfo.IME_ACTION_UNSPECIFIED
-        val actionable = action == EditorInfo.IME_ACTION_GO ||
-            action == EditorInfo.IME_ACTION_SEARCH ||
-            action == EditorInfo.IME_ACTION_SEND ||
-            action == EditorInfo.IME_ACTION_NEXT ||
-            action == EditorInfo.IME_ACTION_DONE
-        if (actionable) {
+        val action = enterActionId(currentInputEditorInfo)
+        if (action != null) {
             currentInputConnection?.performEditorAction(action)
-        } else {
+        } else if (currentInputEditorInfo?.inputType == EditorInfo.TYPE_NULL) {
+            // TYPE_NULL editors expect hardware-style key events, not text commits.
             sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+        } else {
+            currentInputConnection?.commitText("\n", 1)
         }
     }
 
@@ -981,4 +976,15 @@ private class ComposeChipView(context: Context, theme: KeyboardTheme) : View(con
             linePaint,
         )
     }
+}
+
+// Gboard rule: Enter inserts a newline unless the editor offers an action
+// that may replace it. The framework sets IME_FLAG_NO_ENTER_ACTION on
+// multiline fields, so a chat box newlines instead of firing SEND.
+fun enterActionId(info: EditorInfo?): Int? {
+    if (info == null) return null
+    if (info.imeOptions.and(EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) return null
+    if (info.actionLabel != null) return info.actionId
+    val action = info.imeOptions.and(EditorInfo.IME_MASK_ACTION)
+    return action.takeIf { it != EditorInfo.IME_ACTION_NONE }
 }
