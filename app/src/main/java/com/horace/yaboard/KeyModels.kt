@@ -12,6 +12,20 @@ enum class EnterIcon(val res: Int) {
 
 enum class ToolbarAction { EMOJI, CLIPBOARD, SETTINGS, MIC, BACK }
 
+// Resolves the keyboard shown on relaunch: a fixed language keyboard, or the
+// one the globe key last toggled to ("LAST"). Values match Mode.persist in
+// ImeService; unknown startup values open in English.
+fun startupModePersist(startup: String?, last: String?, chosenCjk: String?): String = when {
+    startup == "CJ3" || startup == "QUICK" -> startup
+    startup == "LAST" ->
+        if (last == null || last == "EN") {
+            "EN"
+        } else {
+            chosenCjk.takeIf { it == "CJ3" || it == "QUICK" } ?: "CJ3"
+        }
+    else -> "EN"
+}
+
 data class Key(
     val label: String,
     val kind: KeyKind,

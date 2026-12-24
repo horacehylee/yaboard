@@ -44,6 +44,9 @@ class ImeService : InputMethodService(), KeyboardListener {
     private var lastShiftTap = 0L
     private var capitalizeFirst = false
     private var symbolsOn = false
+    // True once a digit/symbol was typed on the symbols page; with the user
+    // setting on, the next space then returns to the language keyboard.
+    private var symbolsTyped = false
     private var candidates: List<Candidate> = emptyList()
     private val buffer = StringBuilder()
     private var lastCommitted = ""
@@ -89,10 +92,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
 
     override fun onCreate() {
         super.onCreate()
-        val saved = prefs.getString("mode", null)?.let { s ->
-            Mode.entries.firstOrNull { it.persist == s }
-        }
-        mode = if (saved == Mode.EN || saved == null) Mode.EN else chosenCjk()
+        mode = startupMode()
         syncVoiceEngine()
         // Warm the learning store and the active mode's dictionary off the
         // input thread so the first keystroke does not pay their load cost.
@@ -262,6 +262,15 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
     }
     override fun onWindowShown() {
         super.onWindowShown()
+        // Re-apply the startup choice on every relaunch so settings changes
+        // land without restarting the IME process, and always reopen on a
+        // language keyboard, never the symbols page.
+        mode = startupMode()
+        symbolsOn = false
+        symbolsTyped = false
+        keyboard?.setSymbols(false)
+        keyboard?.setMode(mode.label, mode.cjk)
+        syncVoiceEngine()
         val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         if (clipListener == null) {
             clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureClip() }
@@ -384,6 +393,28 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         }
         if (symbolsOn) {
             currentInputConnection?.commitText(output, 1)
+            symbolsTyped = true
+            return
+        }
+        // Comma and period are word terminators, not word content: the typed
+        // word gets its normal commit (autocorrect for English, top candidate
+        // for Chinese) and the punctuation lands right after it.
+        if ((output == "," || output == ".") && buffer.isNotEmpty()) {
+            lastCorrection = null
+            if (mode == Mode.EN) {
+                commitFinal(displayWord(autocorrect(buffer.toString())))
+            } else {
+                val top = candidates.firstOrNull()
+                val learn = top != null && top.fromExact && top.consumed == buffer.length
+                commitCjk(
+                    top?.word ?: buffer.toString(),
+                    top?.consumed?.takeIf { it > 0 } ?: buffer.length,
+                    learn,
+                )
+            }
+            currentInputConnection?.commitText(output, 1)
+            clearBuffer()
+            refreshCandidates()
             return
         }
         if (buffer.isEmpty()) capitalizeFirst = shift
@@ -486,6 +517,17 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         Mode.entries.firstOrNull { it.cjk && it.persist == prefs.getString("cjk", null) }
             ?: Mode.CANGJIE
 
+    // The startup setting picks the keyboard shown on relaunch; "LAST" keeps
+    // whatever mode the globe key last toggled to.
+    private fun startupMode(): Mode =
+        Mode.entries.firstOrNull {
+            it.persist == startupModePersist(
+                prefs.getString("startup_mode", null),
+                prefs.getString("mode", null),
+                prefs.getString("cjk", null),
+            )
+        } ?: Mode.EN
+
     override fun onSpace() {
         if (emojiOverlay?.visibility == View.VISIBLE) {
             emojiOverlay?.typeChar(" ")
@@ -493,6 +535,18 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         }
         if (clipboardPanel?.visibility == View.VISIBLE) {
             clipboardPanel?.typeChar(" ")
+            return
+        }
+        // Space closes a number/symbol run: commit the space and return to the
+        // language keyboard (opt-out setting), so typing flows back to letters.
+        if (symbolsOn) {
+            currentInputConnection?.commitText(" ", 1)
+            if (symbolsTyped && prefs.getBoolean("symbols_return", true)) {
+                symbolsOn = false
+                keyboard?.setSymbols(false)
+            }
+            symbolsTyped = false
+            refreshCandidates()
             return
         }
         when {
@@ -581,6 +635,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         if (emojiOverlay?.visibility == View.VISIBLE) return
         if (clipboardPanel?.visibility == View.VISIBLE) return
         symbolsOn = !symbolsOn
+        symbolsTyped = false
         clearBuffer()
         keyboard?.setSymbols(symbolsOn)
     }

@@ -20,11 +20,23 @@
             app:entryValues="@array/cjk_values"
             app:defaultValue="CJ3"
             app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            app:key="startup_mode"
+            app:title="Startup keyboard"
+            app:entries="@array/startup_labels"
+            app:entryValues="@array/startup_values"
+            app:defaultValue="EN"
+            app:useSimpleSummaryProvider="true" />
         <SwitchPreferenceCompat
             app:key="haptics"
             app:title="Vibration"
             app:summary="Vibrate on key press"
             app:defaultValue="false" />
+        <SwitchPreferenceCompat
+            app:key="symbols_return"
+            app:title="Space returns to letters"
+            app:summary="After typing digits or symbols, space switches back to the language keyboard"
+            app:defaultValue="true" />
         <Preference
             app:key="theme"
             app:title="Theme"

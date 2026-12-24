@@ -8,6 +8,18 @@
         <item>CJ3</item>
         <item>QUICK</item>
     </string-array>
+    <string-array name="startup_labels">
+        <item>English</item>
+        <item>Cangjie 3</item>
+        <item>Quick</item>
+        <item>Last used</item>
+    </string-array>
+    <string-array name="startup_values">
+        <item>EN</item>
+        <item>CJ3</item>
+        <item>QUICK</item>
+        <item>LAST</item>
+    </string-array>
     <string-array name="cleanup_labels">
         <item>Off</item>
         <item>Hesitation words</item>
