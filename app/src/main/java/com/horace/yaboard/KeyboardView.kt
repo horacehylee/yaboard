@@ -482,13 +482,26 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
             }
             var x = pad + if (spaceIdx >= 0 || row.keys.last().kind == KeyKind.BACKSPACE) 0f else extra / 2f
             val y = contentTop() + stripHeight + gap + r * (keyHeight + gap)
+        // Char rows reach the screen edges like Gboard: the centered 9-key
+        // home row leaves ~20dp margins beside A and L, which would otherwise
+        // drop every tap that drifts outward from them.
+        val charRow = spaceIdx < 0 && row.keys.last().kind != KeyKind.BACKSPACE
+        val stripBottom = contentTop() + stripHeight
+        val viewBottom = height.toFloat()
             for ((i, key) in row.keys.withIndex()) {
                 val w = widths[i]
                 // Hit boxes extend half a gap past the drawn pill in every
                 // direction (adjacent boxes meet at cell midpoints), so fast
-                // taps that land between keys still register.
+            // taps that land between keys still register. The first row also
+            // absorbs the sliver under the toolbar strip and the last one the
+            // bottom pad, so no part of the keyboard surface is dead space.
                 val e = gap / 2f
-                val hit = RectF(x - e, y - e, x + w + e, y + keyHeight + e)
+            val hit = RectF(
+                if (charRow && i == 0) 0f else x - e,
+                if (r == 0) stripBottom else y - e,
+                if (charRow && i == row.keys.lastIndex) width else x + w + e,
+                if (r == rows.lastIndex) viewBottom else y + keyHeight + e,
+            )
                 keyRects.add(KeyRect(key, hit, RectF(x, y, x + w, y + keyHeight)))
                 x += w + gap
             }
@@ -1084,7 +1097,25 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
         committedKeys.clear()
     }
 
-    private fun hitKey(x: Float, y: Float): KeyRect? = keyRects.firstOrNull { it.hit.contains(x, y) }
+    private fun hitKey(x: Float, y: Float): KeyRect? {
+        keyRects.firstOrNull { it.hit.contains(x, y) }?.let { return it }
+        // Containment miss: resolve to the nearest key center within one key
+        // height, Gboard-style, so edge margins still type. Above the strip
+        // belongs to the toolbar and candidates, not the keyboard.
+        if (y < contentTop() + stripHeight) return null
+        var best: KeyRect? = null
+        var bestDist = Float.MAX_VALUE
+        for (kr in keyRects) {
+            val dx = x - kr.draw.centerX()
+            val dy = y - kr.draw.centerY()
+            val dist = dx * dx + dy * dy
+            if (dist < bestDist) {
+                bestDist = dist
+                best = kr
+            }
+        }
+        return best?.takeIf { bestDist <= keyHeight * keyHeight }
+    }
     private fun hitCandidate(x: Float, y: Float): Candidate? =
         candRects.firstOrNull { it.second.contains(x, y) }?.first
             ?: panelRects.firstOrNull { it.second.contains(x, y) }?.first
