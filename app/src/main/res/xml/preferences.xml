@@ -27,6 +27,10 @@
             app:entryValues="@array/startup_values"
             app:defaultValue="EN"
             app:useSimpleSummaryProvider="true" />
+        <Preference
+            app:key="troubleshoot"
+            app:title="Suggestion troubleshooter"
+            app:summary="Why a word is missing or wrong" />
         <SwitchPreferenceCompat
             app:key="haptics"
             app:title="Vibration"

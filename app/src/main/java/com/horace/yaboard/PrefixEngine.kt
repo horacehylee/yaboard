@@ -133,6 +133,41 @@ class PrefixEngine(
         return best
     }
 
+    /**
+     * Key of the heaviest record whose word equals [word], or null. Linear
+     * scan, so only offline tools (the troubleshooter) use it; candidates
+     * come from the prefix lookups above.
+     */
+    fun codeOf(word: String): String? {
+        val target = word.toByteArray(Charsets.UTF_8)
+        var bestKey: String? = null
+        var bestWeight = Double.NEGATIVE_INFINITY
+        for (off in offsets) {
+            var tab1 = off
+            while (bytes[tab1] != '\t'.code.toByte()) tab1++
+            var lineEnd = off
+            while (bytes[lineEnd] != '\n'.code.toByte()) lineEnd++
+            var tab2 = lineEnd - 1
+            while (bytes[tab2] != '\t'.code.toByte()) tab2--
+            val len = tab2 - tab1 - 1
+            if (len != target.size) continue
+            var match = true
+            for (j in 0 until len) {
+                if (bytes[tab1 + 1 + j] != target[j]) {
+                    match = false
+                    break
+                }
+            }
+            if (!match) continue
+            val weight = parseWeight(tab2 + 1, lineEnd).toDouble()
+            if (weight > bestWeight) {
+                bestWeight = weight
+                bestKey = String(bytes, off, tab1 - off, Charsets.UTF_8)
+            }
+        }
+        return bestKey
+    }
+
     private fun bytesMatch(start: Int, expected: ByteArray): Boolean {
         for (j in expected.indices) if (bytes[start + j] != expected[j]) return false
         return true

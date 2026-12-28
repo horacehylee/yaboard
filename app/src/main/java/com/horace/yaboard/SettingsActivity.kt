@@ -145,6 +145,10 @@ class SettingsActivity : AppCompatActivity() {
                 startActivity(VoiceReplacementsActivity.intent(requireContext()))
                 true
             }
+            findPreference<Preference>("troubleshoot")?.setOnPreferenceClickListener {
+                startActivity(android.content.Intent(requireContext(), TroubleshootActivity::class.java))
+                true
+            }
             findPreference<Preference>("clear_learned")?.setOnPreferenceClickListener {
                 confirmClear()
                 true

@@ -429,7 +429,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
             lastCorrection = null
             if (buffer.isNotEmpty()) {
                 if (mode == Mode.EN) {
-                    commitFinal(displayWord(autocorrect(buffer.toString())))
+                    commitFinal(displayWord(EnglishSuggestions.snap(engine("english.tsv", typoTolerance = true), learned, buffer.toString())))
                 } else {
                     val top = candidates.firstOrNull()
                     val learn = top != null && top.fromExact && top.consumed == buffer.length
@@ -564,7 +564,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
                     // snaps to the best dictionary candidate, and a backspace
                     // right after can undo the snap.
                     val typed = displayWord(buffer.toString())
-                    val corrected = displayWord(autocorrect(buffer.toString()))
+                    val corrected = displayWord(EnglishSuggestions.snap(engine("english.tsv", typoTolerance = true), learned, buffer.toString()))
                     lastCorrection = if (corrected != typed) typed to corrected else null
                     commitFinal(corrected, trailingSpace = true)
                 } else {
@@ -713,12 +713,12 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         val query = buffer.toString().lowercase()
         candidates = when {
             buffer.isNotEmpty() -> when (mode) {
-                Mode.EN -> englishCandidates(
+                Mode.EN -> EnglishSuggestions.strip(
+                    engine("english.tsv", typoTolerance = true),
+                    learned,
                     query,
-                    learned::countOf,
                     displayWord(buffer.toString()),
                     typoScan = false,
-                    learned::suppressionLevel,
                 ).also { scheduleTypoRefinement(query) }
                 Mode.CANGJIE -> cangjieComposer.candidates(query)
                 Mode.QUICK -> engine("quick3.tsv")
@@ -738,7 +738,8 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         val seq = refinementSeq
         val typed = displayWord(buffer.toString())
         candidateExecutor.execute {
-            val refined = englishCandidates(query, learned::countOf, typed, typoScan = true, learned::suppressionLevel)
+            val refined =
+                EnglishSuggestions.strip(engine("english.tsv", typoTolerance = true), learned, query, typed, typoScan = true)
             mainHandler.post {
                 if (seq == refinementSeq) {
                     candidates = refined
@@ -746,43 +747,6 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
                 }
             }
         }
-    }
-
-    // English suggestions merge the static dictionary with the learned user
-    // dictionary; words typed or dictated before float up as they gain uses.
-    // The pick counts come through a live lookup so no store copy is made.
-    private fun englishCandidates(
-        query: String,
-        picked: (String) -> Int,
-        typed: String,
-        typoScan: Boolean,
-        suppression: (String) -> Int,
-    ): List<Candidate> {
-        val merged = HashMap<String, Candidate>()
-        for (c in engine("english.tsv", typoTolerance = true).candidates(query, picked, typoScan = typoScan)) {
-            merged[c.word.lowercase()] = c
-        }
-        for ((word, count) in learned.wordsStarting(query)) {
-            merged.putIfAbsent(word, Candidate(word, Learned.WORD_SCORE * count))
-        }
-        val rest = merged.values.filter { !it.word.equals(typed, true) }.sortedByDescending { it.score }
-        return listOf(Candidate(typed, 1e9, literal = true)) + rest.applySuppression(suppression)
-    }
-
-    // Space snaps a misspelled word to its best dictionary candidate; real
-    // words (static or learned) pass through untouched. The typo scan runs
-    // here, once per word, since the keystroke path no longer pays it.
-    private fun autocorrect(typedRaw: String): String {
-        val typed = typedRaw.lowercase()
-        if (engine("english.tsv", typoTolerance = true).hasExact(typed)) return typedRaw
-        if (learned.hasWord(typed)) return typedRaw
-        val max = if (typed.length >= 6) 2 else 1
-        return englishCandidates(typed, learned::countOf, typedRaw, typoScan = true, learned::suppressionLevel)
-            .drop(1)
-            .firstOrNull { c ->
-                c.word.lowercase() != typed &&
-                    LearnedText.editDistanceWithin(typed, c.word.lowercase(), max) <= max
-            }?.word ?: typedRaw
     }
 
     // After a commit the strip shows next-word chips: learned bigrams first,

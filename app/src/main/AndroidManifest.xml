@@ -23,6 +23,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".TroubleshootActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".VoiceReplacementsActivity"
             android:exported="false" />
 
