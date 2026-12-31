@@ -93,6 +93,10 @@ class ImeService : InputMethodService(), KeyboardListener {
     private val learned by lazy { Learned.shared(this) }
 private val replacements by lazy { VoiceReplacements.shared(this) }
 
+    // Chain typing (連打) composes several characters from one code run. Off
+    // by default: one character per commit, with next-character chips after.
+    private fun chainTyping(): Boolean = prefs.getBoolean("chain_typing", false)
+
     override fun onCreate() {
         super.onCreate()
         mode = startupMode()
@@ -349,7 +353,9 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
     }
 
     // Selection updates additionally catch apps that remove the composing
-    // span (field rewrite) without restarting the input connection.
+    // span (field rewrite) without restarting the input connection, and
+    // re-extract the word at the cursor so the strip keeps suggesting it
+    // after a cursor move (Gboard-style editing).
     override fun onUpdateSelection(
         oldSelStart: Int,
         oldSelEnd: Int,
@@ -362,6 +368,28 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         if (voiceActive) return // voice owns the composing span
         if (mode == Mode.EN && buffer.isNotEmpty() && candidatesStart == -1) clearBuffer()
         checkExternalClear()
+        extractWordAtCursor(newSelStart, newSelEnd, candidatesStart)
+    }
+
+    // After a cursor move the composing region is gone and the strip would
+    // go blank; re-extract the word the cursor rests on into the composing
+    // state. Skips selections, private fields, CJK code buffers and sheets.
+    private fun extractWordAtCursor(selStart: Int, selEnd: Int, candidatesStart: Int) {
+        if (mode != Mode.EN || symbolsOn) return
+        if (emojiOverlay?.visibility == View.VISIBLE || clipboardPanel?.visibility == View.VISIBLE) return
+        if (candidatesStart >= 0) return // composing region owned (ours while typing)
+        if (selStart != selEnd) return // selection highlight, not a cursor
+        if (buffer.isNotEmpty()) return // typing state owns the strip
+        if (!fieldSupportsReentry()) return
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(48, 0)?.toString() ?: return
+        val after = ic.getTextAfterCursor(48, 0)?.toString() ?: return
+        val word = WordAtCursor.at(before, after) ?: return
+        ic.setComposingRegion(selStart - word.length, selStart)
+        buffer.append(word)
+        capitalizeFirst = false
+        chipView?.code = ""
+        refreshCandidates()
     }
 
     // Inline autofill (Android 11+): the platform fills this row with opaque
@@ -445,6 +473,9 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
             refreshCandidates()
             return
         }
+        // Chain typing off: a code run holds one character, so letters past
+        // the Cangjie max never extend the buffer (space commits it).
+        if (mode == Mode.CANGJIE && !chainTyping() && buffer.length >= CangjieComposer.MAX_CODE) return
         if (buffer.isEmpty()) capitalizeFirst = shift
         buffer.append(if (shift) output.uppercase() else output)
         consumeShift()
@@ -511,8 +542,38 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
                     return
                 }
             }
+            if (mode == Mode.EN && reenterWordAtCursor()) return
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
         }
+    }
+
+    // Backspace into a committed word pulls it back into the composing state
+    // (Gboard-style), so editing "test" into "testing" keeps suggesting the
+    // full word instead of starting a new one. One backspace removes the
+    // trailing separator; the word re-enters as composing text.
+    private fun reenterWordAtCursor(): Boolean {
+        val ic = currentInputConnection ?: return false
+        val before = ic.getTextBeforeCursor(48, 0)?.toString() ?: return false
+        val word = WordAtCursor.at(before, "") ?: return false
+        ic.deleteSurroundingText(1, 0)
+        ic.deleteSurroundingText(word.length, 0)
+        ic.setComposingText(word, 1)
+        buffer.append(word)
+        capitalizeFirst = false
+        chipView?.code = ""
+        refreshCandidates()
+        return true
+    }
+
+    // Re-entry never touches private editors: passwords must stay unread,
+    // and TYPE_NULL fields expect raw key events, not composing text.
+    private fun fieldSupportsReentry(): Boolean {
+        val info = currentInputEditorInfo ?: return false
+        if ((info.inputType and EditorInfo.TYPE_MASK_CLASS) != EditorInfo.TYPE_CLASS_TEXT) return false
+        val variation = info.inputType and EditorInfo.TYPE_MASK_VARIATION
+        return variation != EditorInfo.TYPE_TEXT_VARIATION_PASSWORD &&
+            variation != EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD &&
+            variation != EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD
     }
 
     override fun onMode() {
@@ -720,7 +781,7 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
                     displayWord(buffer.toString()),
                     typoScan = false,
                 ).also { scheduleTypoRefinement(query) }
-                Mode.CANGJIE -> cangjieComposer.candidates(query)
+                Mode.CANGJIE -> cangjieComposer.candidates(query, chainTyping = chainTyping())
                 Mode.QUICK -> engine("quick3.tsv")
                     .candidates(query, learned::countOf)
                     .applySuppression(learned::suppressionLevel)
@@ -786,11 +847,16 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
 
     // Commits a Chinese composition (phrase or char chain). Learning fires
     // only when [learn] says the commit was a deliberate exact pick: the
-    // word, its adjacent char pairs for next-word chips, and on a full code
-    // the combo itself. Codes the candidate did not consume keep composing,
-    // Gboard style. The code preview lives on the keyboard's own row, never
-    // in the field.
+    // word, its adjacent char pairs for next-word chips, on a full code the
+    // combo itself, and the pair with the previously committed character or
+    // phrase (bigram ranks the next-chips strip; the joined phrase lands in
+    // the learned phrase list). Codes the candidate did not consume keep
+    // composing, Gboard style. The code preview lives on the keyboard's own
+    // row, never in the field.
     private fun commitCjk(word: String, consumed: Int, learn: Boolean) {
+        // The pair must be the previous commit against this one; lastCommitted
+        // is reassigned below, so capture it first.
+        val prevCommit = lastCommitted
         currentInputConnection?.commitText(word, 1)
         lastCommitted = word
         val take = consumed.coerceAtMost(buffer.length)
@@ -802,6 +868,10 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
                 learned.learnBigram(word[i].toString(), word[i + 1].toString())
             }
             if (take == buffer.length) learned.learnTyped(code, word)
+            if (prevCommit.isNotEmpty()) {
+                learned.learnBigram(prevCommit, word)
+                learned.learnPhrase(prevCommit + word)
+            }
         }
         buffer.delete(0, take)
         if (buffer.isEmpty()) clearBuffer() else {

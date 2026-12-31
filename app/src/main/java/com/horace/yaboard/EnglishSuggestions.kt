@@ -34,9 +34,14 @@ object EnglishSuggestions {
         val typed = typedRaw.lowercase()
         if (engine.hasExact(typed)) return typedRaw
         if (learned.hasWord(typed)) return typedRaw
-        val max = if (typed.length >= 6) 2 else 1
-        return strip(engine, learned, typed, typedRaw, typoScan = true)
+        val options = strip(engine, learned, typed, typedRaw, typoScan = true)
             .drop(1)
+        // A typed prefix of a real word is an intentional extension ("testi"
+        // → "testing"), not a typo: the extension outranks edit-distance
+        // fixes so finishing a word survives the space.
+        options.firstOrNull { c -> c.word.lowercase().startsWith(typed) }?.let { return it.word }
+        val max = if (typed.length >= 6) 2 else 1
+        return options
             .firstOrNull { c ->
                 c.word.lowercase() != typed &&
                     LearnedText.editDistanceWithin(typed, c.word.lowercase(), max) <= max

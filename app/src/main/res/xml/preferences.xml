@@ -20,6 +20,11 @@
             app:entryValues="@array/cjk_values"
             app:defaultValue="CJ3"
             app:useSimpleSummaryProvider="true" />
+        <SwitchPreferenceCompat
+            app:key="chain_typing"
+            app:title="Chain typing (連打)"
+            app:summary="Compose several characters from one code run. Off: one character per commit, with next-character suggestions after."
+            app:defaultValue="false" />
         <ListPreference
             app:key="startup_mode"
             app:title="Startup keyboard"

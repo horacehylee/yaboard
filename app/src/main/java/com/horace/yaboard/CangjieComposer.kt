@@ -26,7 +26,7 @@ class CangjieComposer(
     private val suppression: (String) -> Int = { 0 },
 ) {
 
-    fun candidates(code: String, limit: Int = 12): List<Candidate> {
+    fun candidates(code: String, limit: Int = 12, chainTyping: Boolean = true): List<Candidate> {
         if (code.isEmpty()) return emptyList()
         val q = code.lowercase()
         val merged = HashMap<String, Candidate>()
@@ -38,7 +38,7 @@ class CangjieComposer(
         for (c in chars.exactWords(q, picked, limit)) {
             putMax(merged, Candidate(c.word, lnNode(c.score) + EXACT_PIN + typedBoost(q, c.word), q.length, fromExact = true))
         }
-        for (b in beams(q)) {
+        for (b in beams(q, chainTyping)) {
             putMax(merged, Candidate(b.text, b.score + typedBoost(b.code, b.text), b.consumed, fromExact = b.keyExact))
         }
         return merged.values
@@ -57,14 +57,18 @@ class CangjieComposer(
         val segments: Int,
     )
 
-    private fun beams(q: String): List<Beam> {
+    private fun beams(q: String, chainTyping: Boolean): List<Beam> {
         val at = HashMap<Int, MutableList<Beam>>()
         at[0] = mutableListOf(Beam("", "", 0.0, 0, exact = true, keyExact = true, segments = 0))
         for (pos in 0 until q.length) {
             val starts = at[pos] ?: continue
             starts.sortByDescending { it.score }
             for (beam in starts.take(BEAM_WIDTH)) {
-                for (len in 1..minOf(SEGMENT_MAX, q.length - pos)) {
+                // Chain typing off: a code run holds exactly one character,
+                // so beams never extend past the first segment. Exact phrase
+                // keys still fuse when the accumulated code matches one.
+                if (!chainTyping && beam.segments > 0) continue
+                for (len in 1..minOf(MAX_CODE, q.length - pos)) {
                     val seg = q.substring(pos, pos + len)
                     // Single-letter codes are the 24 radicals themselves
                     // (日, 十, 一...). They commit fine as one char but never
@@ -191,7 +195,9 @@ class CangjieComposer(
 
     companion object {
         private const val BEAM_WIDTH = 8
-        private const val SEGMENT_MAX = 5
+        // Longest Cangjie code; also the buffer cap the IME enforces when
+        // chain typing is off.
+        const val MAX_CODE = 5
         private const val SEGMENT_CANDIDATES = 6
         private const val FUZZY_MIN = 3
         private const val CHAIN_PENALTY = 7.0

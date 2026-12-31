@@ -174,6 +174,48 @@ class CangjieComposerTest {
         assertTrue(banned.candidates("ajammv").none { it.word == "早晨" })
     }
 
+    @Test
+    fun `chain typing off still corrects a mistyped code`() {
+        // 晨 is ammv; the v arrived as w. The chars engine carries the same
+        // typoTolerance the IME builds cangjie3.tsv with.
+        val composer = CangjieComposer(
+            PrefixEngine("ammv\t晨\t90", typoTolerance = true),
+            listOf(engine()),
+            engine(),
+            picked = { 0 },
+            typed = { _, _ -> 0 },
+        )
+
+        val top = composer.candidates("ammw", chainTyping = false).first()
+
+        assertEquals("晨", top.word)
+        assertEquals(4, top.consumed)
+    }
+
+    @Test
+    fun `chain typing off keeps exact phrase pins`() {
+        val composer = CangjieComposer(chars, listOf(phrases), engine(), picked = { 0 }, typed = { _, _ -> 0 })
+
+        val top = composer.candidates("ajammv", chainTyping = false).first()
+
+        assertEquals("早晨", top.word)
+        assertEquals(6, top.consumed)
+    }
+
+    @Test
+    fun `chain typing off offers no multi-character chains`() {
+        val chars2 = engine("oa\t你\t90", "ob\t女\t90")
+        val composer = CangjieComposer(chars2, listOf(engine()), engine(), picked = { 0 }, typed = { _, _ -> 0 })
+
+        // The default keeps Gboard-style chains across characters.
+        assertEquals("你女", composer.candidates("oaob").first().word)
+
+        // Chain typing off: one code run is one character; 你女 never composes.
+        val plain = composer.candidates("oaob", chainTyping = false)
+        assertTrue(plain.isNotEmpty())
+        assertTrue(plain.none { it.word.length > 1 })
+    }
+
     private fun engine(vararg rows: String) =
         PrefixEngine(rows.sortedBy { it.substringBefore('\t') }.joinToString("\n"))
 
