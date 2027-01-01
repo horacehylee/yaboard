@@ -1004,6 +1004,27 @@ class KeyboardView(context: Context, private val theme: KeyboardTheme) : View(co
         repeatRunnable = null
     }
 
+    // Key centers for scripted emulator taps (ime-key.ps1): visible keys
+    // only, named by label or role, coordinates in screen pixels.
+    fun debugKeyCenters(): String {
+        val origin = IntArray(2)
+        getLocationOnScreen(origin)
+        return keyRects.joinToString(";") { keyRect ->
+            "${keyName(keyRect.key)}:${keyRect.draw.centerX().toInt() + origin[0]},${keyRect.draw.centerY().toInt() + origin[1]}"
+        }
+    }
+
+    private fun keyName(key: Key): String = when (key.kind) {
+        KeyKind.CHAR -> key.label
+        KeyKind.SHIFT -> "shift"
+        KeyKind.BACKSPACE -> "del"
+        KeyKind.LANG -> "globe"
+        KeyKind.SPACE -> "space"
+        KeyKind.ENTER -> "enter"
+        KeyKind.SYMBOLS_TOGGLE -> "symbols"
+        KeyKind.PAGE_TOGGLE -> "page"
+    }
+
     // Expanded suggestions grid: plain cells on the keyboard surface, pressed
     // cell highlighted; commits through the same candidate path as the strip.
     private fun drawPanel(canvas: Canvas) {

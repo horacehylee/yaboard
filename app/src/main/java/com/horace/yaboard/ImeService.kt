@@ -4,6 +4,9 @@ import android.content.Intent
 import android.content.ClipboardManager
 import android.content.ClipDescription
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -27,8 +30,11 @@ import android.view.inputmethod.InlineSuggestionsRequest
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.LinearLayout
 import android.widget.`inline`.InlinePresentationSpec
+import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
 import java.util.concurrent.ConcurrentHashMap
+
+private const val DEBUG_STATE_ACTION = "com.horace.yaboard.DEBUG_STATE"
 
 class ImeService : InputMethodService(), KeyboardListener {
 
@@ -88,6 +94,19 @@ class ImeService : InputMethodService(), KeyboardListener {
     private var refinementSeq = 0L
     private var appliedTheme: KeyboardTheme? = null
 
+    // Debug builds answer com.horace.yaboard.DEBUG_STATE broadcasts with the
+    // live keyboard state as logcat text (YaBoardState / YaBoardKeys tags):
+    // the scripted smoke harness verifies through this, not screenshots.
+    private val debugReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            try {
+                dumpDebugState()
+            } catch (t: Throwable) {
+                Log.e("YaBoardDbg", "state dump failed", t)
+            }
+        }
+    }
+
     private val prefs by lazy { getSharedPreferences("yaboard", MODE_PRIVATE) }
     private val clipboardStore by lazy { ClipboardStore(prefs) }
     private val learned by lazy { Learned.shared(this) }
@@ -100,6 +119,17 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
     override fun onCreate() {
         super.onCreate()
         mode = startupMode()
+        val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        Log.d("YaBoardDbg", "onCreate debuggable=$debuggable flags=0x${Integer.toHexString(applicationInfo.flags)}")
+        if (debuggable) {
+            ContextCompat.registerReceiver(
+                this,
+                debugReceiver,
+                IntentFilter(DEBUG_STATE_ACTION),
+                ContextCompat.RECEIVER_EXPORTED,
+            )
+            Log.d("YaBoardDbg", "debug receiver registered")
+        }
         syncVoiceEngine()
         // Warm the learning store and the active mode's dictionary off the
         // input thread so the first keystroke does not pay their load cost.
@@ -315,11 +345,33 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
     }
 
     override fun onDestroy() {
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            unregisterReceiver(debugReceiver)
+        }
         candidateExecutor.shutdownNow()
         voiceEngine?.release()
         voiceEngine = null
         learned.flush()
         super.onDestroy()
+    }
+
+    // One logcat line per tag: YaBoardState carries the editing state as
+    // JSON, YaBoardKeys the visible key centers for ime-key.ps1 taps.
+    private fun dumpDebugState() {
+        val before = currentInputConnection?.getTextBeforeCursor(48, 0)?.toString() ?: ""
+        val after = currentInputConnection?.getTextAfterCursor(48, 0)?.toString() ?: ""
+        val cands = candidates.joinToString("|") { it.word }
+        fun esc(s: String) = s.replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t")
+        Log.i(
+            "YaBoardState",
+            "{\"mode\":\"${mode.persist}\",\"buffer\":\"${esc(buffer.toString())}\"," +
+                "\"candidates\":\"${esc(cands)}\",\"before\":\"${esc(before)}\",\"after\":\"${esc(after)}\"}",
+        )
+        Log.i("YaBoardKeys", keyboard?.debugKeyCenters() ?: "")
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
@@ -525,17 +577,15 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
             }
             refreshCandidates()
         } else {
-            // Gboard-style revert: backspace right after a space-correction
-            // undoes it and puts the typed word back in the field.
             val revert = lastCorrection
             lastCorrection = null
-            if (mode == Mode.EN && revert != null) {
-                val corrected = revert.second
+            if (mode == Mode.EN) {
                 val before = currentInputConnection
-                    ?.getTextBeforeCursor(corrected.length + 1, 0)?.toString() ?: ""
-                if (before == corrected + " ") {
-                    currentInputConnection?.deleteSurroundingText(corrected.length + 1, 0)
-                    buffer.append(revert.first)
+                    ?.getTextBeforeCursor(48, 0)?.toString() ?: ""
+                val typed = EnglishBackspace.revertTarget(before, revert)
+                if (typed != null) {
+                    currentInputConnection?.deleteSurroundingText(typed.length + 1, 0)
+                    buffer.append(typed)
                     updateComposing()
                     chipView?.code = ""
                     refreshCandidates()

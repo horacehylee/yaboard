@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Scripted smoke-test target: a plain EditText for ime-reset.ps1.
+             Debug builds only; never ships. -->
+        <activity
+            android:name=".DebugTextActivity"
+            android:exported="true"
+            android:label="YaBoard debug text" />
+    </application>
+</manifest>
