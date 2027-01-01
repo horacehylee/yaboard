@@ -542,27 +542,8 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
                     return
                 }
             }
-            if (mode == Mode.EN && reenterWordAtCursor()) return
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
         }
-    }
-
-    // Backspace into a committed word pulls it back into the composing state
-    // (Gboard-style), so editing "test" into "testing" keeps suggesting the
-    // full word instead of starting a new one. One backspace removes the
-    // trailing separator; the word re-enters as composing text.
-    private fun reenterWordAtCursor(): Boolean {
-        val ic = currentInputConnection ?: return false
-        val before = ic.getTextBeforeCursor(48, 0)?.toString() ?: return false
-        val word = WordAtCursor.at(before, "") ?: return false
-        ic.deleteSurroundingText(1, 0)
-        ic.deleteSurroundingText(word.length, 0)
-        ic.setComposingText(word, 1)
-        buffer.append(word)
-        capitalizeFirst = false
-        chipView?.code = ""
-        refreshCandidates()
-        return true
     }
 
     // Re-entry never touches private editors: passwords must stay unread,
@@ -774,7 +755,11 @@ private val replacements by lazy { VoiceReplacements.shared(this) }
         val query = buffer.toString().lowercase()
         candidates = when {
             buffer.isNotEmpty() -> when (mode) {
-                Mode.EN -> EnglishSuggestions.strip(
+                Mode.EN -> if (query.none { it.isLetter() }) {
+                    // Digits and symbols are literal content: no completion,
+                    // no typo scan, the typed string is the only chip.
+                    listOf(Candidate(query, 1e9, literal = true))
+                } else EnglishSuggestions.strip(
                     engine("english.tsv", typoTolerance = true),
                     learned,
                     query,

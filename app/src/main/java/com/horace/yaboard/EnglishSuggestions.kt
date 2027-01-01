@@ -34,6 +34,9 @@ object EnglishSuggestions {
         val typed = typedRaw.lowercase()
         if (engine.hasExact(typed)) return typedRaw
         if (learned.hasWord(typed)) return typedRaw
+        // Digit and symbol strings are literal content (phone numbers,
+        // amounts): the dictionary must never "correct" them.
+        if (typed.none { it.isLetter() }) return typedRaw
         val options = strip(engine, learned, typed, typedRaw, typoScan = true)
             .drop(1)
         // A typed prefix of a real word is an intentional extension ("testi"

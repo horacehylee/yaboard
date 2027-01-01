@@ -40,4 +40,11 @@ class EnglishSuggestionsTest {
 
         assertEquals("xzqv", EnglishSuggestions.snap(engine, learned(), "xzqv"))
     }
+
+    @Test
+    fun `snap never touches digit strings`() {
+        val engine = PrefixEngine("8450\t8450\t10", typoTolerance = true)
+
+        assertEquals("840", EnglishSuggestions.snap(engine, learned(), "840"))
+    }
 }
